@@ -2,6 +2,6 @@
 
 Ideas to revisit after the current roadmap work.
 
-## Fine-tune Qwen for JARVIS's conversational style
+## Fine-tune Qwen for JARVIS's conversational style — promoted to active milestone
 
-Explore a small LoRA fine-tune using approved examples of natural conversation, dry British wit, and clear technical help. If revisited, compare the tuned model with the current prompt on unseen conversations and measure response quality, latency, and VRAM use.
+The user approved this objective on 2026-12-02. It is no longer merely a potential idea. Follow [TRAINING_STRATEGY.md](TRAINING_STRATEGY.md) and the current roadmap for dynamic conversation diagnosis, curated feedback, local QLoRA/SFT, later preference training, and matched evaluation. Actual training has not yet been completed.
