@@ -1,6 +1,6 @@
 # JARVIS — PersonaForge and Honcho personality architecture
 
-Approved design direction: 2026-12-02 (US Eastern). This is a new implementation milestone, not a claim that PersonaForge is installed or proven compatible. It takes precedence over older sequencing in TRAINING_STRATEGY.md and JARVIS_ROADMAP.md. Keep all working functionality.
+Approved design direction: 2026-12-02 (US Eastern). This is a new implementation milestone, not a claim that PersonaForge is installed or proven compatible. It takes precedence over older sequencing in TRAINING_STRATEGY.md and JARVIS_ROADMAP.md. Keep all working functionality. **Resource amendment (2026-12-02):** complete the baseline/optimization and GTX 970 versus CPU evaluation in [RESOURCE_ARCHITECTURE.md](RESOURCE_ARCHITECTURE.md) before deploying the personality pilot. Use validated secondary endpoints where beneficial; preserve the mandatory Honcho bridge and all personality acceptance criteria.
 
 ## Mission
 
@@ -14,7 +14,7 @@ Primary upstream: https://github.com/fQwQf/PersonaForge (Apache-2.0); research: 
 - Honcho owns durable personal, episodic and relational memory. Both stable peer identities (jarvis-user and jarvis-assistant), own and directional representations, automatic retrieval and completed visible-turn ingestion, source-linked evidence, correction, deletion, Fast/Adaptive/Deep and native Dream remain. Do not make PersonaForge a competing personal memory store or duplicate ingestion.
 - PersonaForge owns approved, versioned core identity, structured personality, speaking-style guidance, bounded transient expression state and optional contextual deliberation. Keep stable identity distinct from temporary behavioral state. Do not autonomously rewrite protected traits, values or permissions. User corrections can update approved preferences and relationship evidence through Honcho.
 - n8n and current tools remain authoritative for actual project status, permissions and actions; neither personality nor memory can grant permissions or override verified results. Qwen generates original answers using relevant factual and personality context. Tool calls remain native and validated.
-- Keep components independently testable and interfaces portable. Use a lightweight Python module/service on Proxmox or a compatible Open WebUI filter as justified by dependency isolation. No second GPU model required by design; reuse existing local inference if needed. No new external inference/embedding service or paid provider without explicit approval.
+- Keep components independently testable and interfaces portable. Use a lightweight Python module/service on Proxmox or a compatible Open WebUI filter as justified by dependency isolation. No additional GPU purchase or second large GPU-resident model required by design; the existing Proxmox GTX 970 is a candidate for lightweight independent inference, subject to RESOURCE_ARCHITECTURE.md. Reuse existing local inference if needed. No new external inference/embedding service or paid provider without explicit approval.
 
 ## Personality design — use the actual PersonaForge architecture
 
