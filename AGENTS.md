@@ -6,7 +6,8 @@ Build one local-first, general-purpose personal assistant on the user's existing
 ## Read before implementation
 - `JARVIS_ROADMAP.md`: authoritative handoff of requirements, architecture, planned sessions and acceptance criteria.
 - `PROJECT_STATUS.md`: observed inventory, completed work, decisions, blockers and next action. Update it after each meaningful change/session. Never mark planned or untested work as complete.
-- `START_HERE.md`: first-session prompt and opening instructions.
+- `TRAINING_STRATEGY.md`: current priority and acceptance criteria for dynamic conversation, personality development and actual model training. Its current sequencing supersedes older phase ordering.
+- `START_HERE.md`: historical first-session prompt and opening instructions.
 - Later: review relevant configuration, test and decision files before editing. Keep instructions concise; use roadmap for scope.
 
 ## Working agreement
@@ -28,4 +29,4 @@ Build one local-first, general-purpose personal assistant on the user's existing
 - Version-controlled portable config, workflow exports (redacted), schemas/migrations, API contracts and regression tests. Keep private profile/data outside public repo; never commit secrets or raw chat transcripts. Document decisions, tests, rollback and next step each session.
 
 ## First action
-Read roadmap and status; start Night 1 with read-only discovery and baseline measurements. Ask only for missing essential connection details. Do not install everything at once or start custom UI. Confirm the existing web search failure and test Native function calling in a reversible way before moving on to personality and voice.
+Read the current roadmap, status and training strategy; reconcile existing work before changes. The current milestone is conversational repetition diagnosis, sampling optimization, private curated training-data collection, evaluation and isolated QLoRA/SFT personality training, followed by preference training when justified. Preserve Honcho's user and assistant peers, n8n, voice and original Qwen. Do not start Night 1 again. Defer major awareness/proactive/app expansion until the user accepts the conversational foundation. Ask only for missing essential information; no autonomous weight updates or unapproved production promotion.
