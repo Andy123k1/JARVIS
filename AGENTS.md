@@ -6,7 +6,8 @@ Build one local-first, general-purpose personal assistant on the user's existing
 ## Read before implementation
 - `JARVIS_ROADMAP.md`: authoritative handoff of requirements, architecture, planned sessions and acceptance criteria.
 - `PROJECT_STATUS.md`: observed inventory, completed work, decisions, blockers and next action. Update it after each meaningful change/session. Never mark planned or untested work as complete.
-- `TRAINING_STRATEGY.md`: current priority and acceptance criteria for dynamic conversation, personality development and actual model training. Its current sequencing supersedes older phase ordering.
+- `PERSONALITY_ARCHITECTURE.md`: approved PersonaForge personality runtime, mandatory dynamic Honcho bridge, and validation before fine-tuning. Its sequencing supersedes earlier phase ordering.
+- `TRAINING_STRATEGY.md`: dynamic conversation, private feedback, actual model training and acceptance criteria; follow the personality architecture's updated sequence.
 - `START_HERE.md`: historical first-session prompt and opening instructions.
 - Later: review relevant configuration, test and decision files before editing. Keep instructions concise; use roadmap for scope.
 
@@ -29,4 +30,4 @@ Build one local-first, general-purpose personal assistant on the user's existing
 - Version-controlled portable config, workflow exports (redacted), schemas/migrations, API contracts and regression tests. Keep private profile/data outside public repo; never commit secrets or raw chat transcripts. Document decisions, tests, rollback and next step each session.
 
 ## First action
-Read the current roadmap, status and training strategy; reconcile existing work before changes. The current milestone is conversational repetition diagnosis, sampling optimization, private curated training-data collection, evaluation and isolated QLoRA/SFT personality training, followed by preference training when justified. Preserve Honcho's user and assistant peers, n8n, voice and original Qwen. Do not start Night 1 again. Defer major awareness/proactive/app expansion until the user accepts the conversational foundation. Ask only for missing essential information; no autonomous weight updates or unapproved production promotion.
+Read the current roadmap, status and training strategy; reconcile existing work before changes. The current milestone is conversational repetition diagnosis, sampling optimization, pinned PersonaForge evaluation and a custom dynamic integration with both Honcho peers, followed by isolated QLoRA/SFT on the validated personality/memory context contract. Begin private curated feedback collection and evaluation during the personality-layer pilot. Preference training follows when justified. Preserve Honcho's user and assistant peers, n8n, voice and original Qwen. Do not start Night 1 again. Defer major awareness/proactive/app expansion until the user accepts the conversational foundation. Ask only for missing essential information; no autonomous weight updates or unapproved production promotion.
