@@ -1,0 +1,113 @@
+name: jarvis-honcho
+
+x-honcho-image: &honcho-image ghcr.io/plastic-labs/honcho:v3.8.0@sha256:1d7c4ed6122ab5f896bf5b4b7147388aeab8ca9ab10adad5ddd6c5c0489f9937
+x-honcho-env: &honcho-env
+  DB_CONNECTION_URI: postgresql+psycopg://honcho:${JARVIS_HONCHO_DB_PASSWORD:?Set the database password}@database:5432/honcho
+  AUTH_USE_AUTH: "true"
+  AUTH_JWT_SECRET: ${JARVIS_HONCHO_JWT_SECRET:?Set the JWT signing secret}
+  PYTHON_DOTENV_DISABLED: "1"
+  HONCHO_CONFIG_TOML_DISABLED: "1"
+  TIKTOKEN_CACHE_DIR: /app/tokenizers
+  NO_PROXY: database,jarvis-honcho-api,localhost,127.0.0.1,${JARVIS_HONCHO_OLLAMA_HOST:-192.168.68.84}
+  no_proxy: database,jarvis-honcho-api,localhost,127.0.0.1,${JARVIS_HONCHO_OLLAMA_HOST:-192.168.68.84}
+  LLM_OPENAI_API_KEY: ollama
+  LLM_OPENAI_BASE_URL: http://${JARVIS_HONCHO_OLLAMA_HOST:-192.168.68.84}:11434/v1
+  DERIVER_MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DERIVER_MODEL_CONFIG__STRUCTURED_OUTPUT_MODE: json_object
+  DERIVER_MODEL_CONFIG__THINKING_EFFORT: none
+  DERIVER_WORKERS: "1"
+  DERIVER_POLLING_STARTUP_JITTER_SECONDS: "0"
+  DERIVER_REPRESENTATION_BATCH_MAX_AGE_SECONDS: "5"
+  SUMMARY_MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  SUMMARY_MODEL_CONFIG__THINKING_EFFORT: none
+  DIALECTIC_LEVELS__minimal__MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DIALECTIC_LEVELS__minimal__MODEL_CONFIG__THINKING_EFFORT: none
+  DIALECTIC_LEVELS__low__MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DIALECTIC_LEVELS__low__MODEL_CONFIG__THINKING_EFFORT: none
+  DIALECTIC_LEVELS__medium__MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DIALECTIC_LEVELS__medium__MODEL_CONFIG__THINKING_EFFORT: none
+  DIALECTIC_LEVELS__high__MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DIALECTIC_LEVELS__high__MODEL_CONFIG__THINKING_EFFORT: none
+  DIALECTIC_LEVELS__max__MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DIALECTIC_LEVELS__max__MODEL_CONFIG__THINKING_EFFORT: none
+  EMBEDDING_MODEL_CONFIG__MODEL: qwen3-embedding:0.6b
+  EMBEDDING_MODEL_CONFIG__OVERRIDES__BASE_URL: http://${JARVIS_HONCHO_OLLAMA_HOST:-192.168.68.84}:11434/v1
+  EMBEDDING_MODEL_CONFIG__DIMENSIONS_MODE: never
+  EMBEDDING_MODEL_CONFIG__ENCODING_FORMAT_MODE: float
+  EMBEDDING_VECTOR_DIMENSIONS: "1024"
+  DREAM_ENABLED: "true"
+  DREAM_DOCUMENT_THRESHOLD: "50"
+  DREAM_IDLE_TIMEOUT_MINUTES: "60"
+  DREAM_MIN_HOURS_BETWEEN_DREAMS: "8"
+  DREAM_MAX_ENQUEUED_PER_POLL: "1"
+  DREAM_DEDUCTION_MAX_TOOL_ITERATIONS: "6"
+  DREAM_INDUCTION_MAX_TOOL_ITERATIONS: "6"
+  DREAM_DEDUCTION_MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DREAM_DEDUCTION_MODEL_CONFIG__THINKING_EFFORT: none
+  DREAM_INDUCTION_MODEL_CONFIG__MODEL: ${JARVIS_HONCHO_MODEL:-qwen3:14b}
+  DREAM_INDUCTION_MODEL_CONFIG__THINKING_EFFORT: none
+x-tokenizer-cache: &tokenizer-cache
+  - ./tokenizers:/app/tokenizers:ro
+
+services:
+  api:
+    image: *honcho-image
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        /app/.venv/bin/python scripts/provision_db.py
+        /app/.venv/bin/python scripts/configure_embeddings.py --yes
+        exec /app/.venv/bin/fastapi run --host 0.0.0.0 --workers "$${API_WORKERS:-1}" src/main.py
+    environment: *honcho-env
+    volumes: *tokenizer-cache
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+    networks:
+      data: {}
+      ai-search:
+        aliases: [jarvis-honcho-api]
+
+  deriver:
+    image: *honcho-image
+    entrypoint: ["python", "-m", "src.deriver"]
+    environment: *honcho-env
+    volumes: *tokenizer-cache
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [data, inference]
+
+  database:
+    image: docker.io/pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: honcho
+      POSTGRES_USER: honcho
+      POSTGRES_PASSWORD: ${JARVIS_HONCHO_DB_PASSWORD:?Set the database password}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "honcho", "-d", "honcho", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - data:/var/lib/postgresql/data
+    networks: [data]
+
+networks:
+  data:
+    internal: true
+  inference: {}
+  ai-search:
+    external: true
+
+volumes:
+  data:

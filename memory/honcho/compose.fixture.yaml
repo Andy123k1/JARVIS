@@ -1,0 +1,84 @@
+name: jarvis-honcho-fixture
+
+x-honcho-image: &honcho-image ghcr.io/plastic-labs/honcho:v3.8.0@sha256:1d7c4ed6122ab5f896bf5b4b7147388aeab8ca9ab10adad5ddd6c5c0489f9937
+x-honcho-settings: &honcho-settings
+  DB_CONNECTION_URI: postgresql+psycopg://honcho:${JARVIS_HONCHO_FIXTURE_DB_PASSWORD:?Set a random hex fixture password}@database:5432/honcho
+  AUTH_USE_AUTH: "true"
+  AUTH_JWT_SECRET: ${JARVIS_HONCHO_FIXTURE_JWT_SECRET:?Set a random fixture signing secret}
+  PYTHON_DOTENV_DISABLED: "1"
+  HONCHO_CONFIG_TOML_DISABLED: "1"
+  TIKTOKEN_CACHE_DIR: /app/tokenizers
+  NO_PROXY: provider,database,localhost,127.0.0.1
+  no_proxy: provider,database,localhost,127.0.0.1
+  LLM_OPENAI_API_KEY: synthetic-fixture-only
+  LLM_OPENAI_BASE_URL: http://provider:8000/v1
+  EMBEDDING_MODEL_CONFIG__OVERRIDES__BASE_URL: http://provider:8000/v1
+  DERIVER_FLUSH_ENABLED: "true"
+  DERIVER_POLLING_BACKOFF_ENABLED: "false"
+  DERIVER_POLLING_STARTUP_JITTER_SECONDS: "0"
+  DERIVER_POLLING_JITTER_RATIO: "0"
+  DERIVER_POLLING_SLEEP_INTERVAL_SECONDS: "0.25"
+  DREAM_ENABLED: "false"
+x-tokenizer-volume: &tokenizer-volume
+  - type: bind
+    source: ${JARVIS_HONCHO_TOKENIZER_CACHE:?Set the prepared tokenizer cache path}
+    target: /app/tokenizers
+    read_only: true
+    bind:
+      create_host_path: false
+
+services:
+  api:
+    image: *honcho-image
+    entrypoint: ["sh", "docker/entrypoint.sh"]
+    environment: *honcho-settings
+    volumes: *tokenizer-volume
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  deriver:
+    image: *honcho-image
+    entrypoint: ["python", "-m", "src.deriver"]
+    environment: *honcho-settings
+    volumes: *tokenizer-volume
+    depends_on:
+      api:
+        condition: service_healthy
+      provider:
+        condition: service_healthy
+
+  provider:
+    image: *honcho-image
+    entrypoint: ["fastapi", "run", "--host", "0.0.0.0", "src/mock_provider/main.py"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  database:
+    image: docker.io/pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: honcho
+      POSTGRES_USER: honcho
+      POSTGRES_PASSWORD: ${JARVIS_HONCHO_FIXTURE_DB_PASSWORD:?Set a random hex fixture password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "honcho", "-d", "honcho", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - data:/var/lib/postgresql/data
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  data:

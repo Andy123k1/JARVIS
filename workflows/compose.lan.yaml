@@ -1,0 +1,15 @@
+services:
+  n8n:
+    ports:
+      - "192.168.68.54:5678:5678"
+    environment:
+      N8N_EDITOR_BASE_URL: https://n8n.home
+      WEBHOOK_URL: https://n8n.home/
+      N8N_PROXY_HOPS: "1"
+    networks:
+      - default
+      - ai-search
+
+networks:
+  ai-search:
+    external: true

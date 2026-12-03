@@ -1,0 +1,54 @@
+{
+  "id": "JarvisHonchoDiag",
+  "name": "JARVIS - Honcho startup diagnostic",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "jarvis/diagnostics/honcho-startup",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "13fa6a54-b3c3-4250-857c-78b0d138b4c0",
+      "webhookId": "bae3504a-6492-46e7-851a-ba2c7cc047b2",
+      "name": "Read-only diagnostic request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0],
+      "credentials": {
+        "httpHeaderAuth": {"id": "JarvisReMeRead01", "name": "JARVIS ReMe Diagnostic"}
+      }
+    },
+    {
+      "parameters": {
+        "url": "http://jarvis-reme:8800/v1/diagnostics/honcho-startup",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {"redirect": {"redirect": {"followRedirects": false}}, "timeout": 4500}
+      },
+      "id": "06a387fd-ed4f-4123-9373-4200a7242036",
+      "name": "Get current health and verified procedure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0],
+      "credentials": {
+        "httpHeaderAuth": {"id": "JarvisReMeRead01", "name": "JARVIS ReMe Diagnostic"}
+      }
+    }
+  ],
+  "connections": {
+    "Read-only diagnostic request": {
+      "main": [[{"node": "Get current health and verified procedure", "type": "main", "index": 0}]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

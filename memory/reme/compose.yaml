@@ -1,0 +1,27 @@
+name: jarvis-reme
+
+services:
+  reme:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      JARVIS_REME_TOKEN: ${JARVIS_REME_TOKEN:?Set the procedure lookup token}
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./procedures:/procedures:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "from http.client import HTTPConnection; c = HTTPConnection('127.0.0.1', 8800, timeout=2); c.request('GET', '/health'); assert c.getresponse().status == 200"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+    networks:
+      ai-search:
+        aliases: [jarvis-reme]
+
+networks:
+  ai-search:
+    external: true

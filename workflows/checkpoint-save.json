@@ -1,0 +1,45 @@
+{
+  "name": "JARVIS - Save confirmed project checkpoint",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jarvis/checkpoint/save",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "066b2a38-8ebb-4ae1-b42e-2c3ad004f2fd",
+      "webhookId": "7f528654-8081-4a80-bd33-b390c87c6c1c",
+      "name": "Confirmed checkpoint save",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT jarvis_memory.apply_confirmed_checkpoint(\n    $1::uuid, $2::text, $3::text, $4::text, $5::text, $6::bigint\n) AS save;",
+        "options": {
+          "queryReplacement": "={{ [$json.body.proposal_id, $json.body.project_key, $json.body.project_name, $json.body.completed, $json.body.next_task, $json.body.expected_revision] }}"
+        }
+      },
+      "id": "b81ca5c8-a35c-4feb-b6b4-ae5c7aa5bee7",
+      "name": "Apply confirmed checkpoint",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [260, 0]
+    }
+  ],
+  "connections": {
+    "Confirmed checkpoint save": {"main": [[{"node": "Apply confirmed checkpoint", "type": "main", "index": 0}]]}
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

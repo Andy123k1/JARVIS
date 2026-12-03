@@ -1,0 +1,45 @@
+{
+  "name": "JARVIS - Read project checkpoint",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "jarvis/checkpoint",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson",
+        "options": {}
+      },
+      "id": "3329c46b-53ef-4fc4-8a49-dfd4f4dd019a",
+      "webhookId": "1bc359c1-53b9-4fe2-bd91-904c93dc5250",
+      "name": "Checkpoint lookup",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT (\n    SELECT jsonb_build_object(\n        'project_key', project_key,\n        'project_name', project_name,\n        'completed', completed,\n        'next_task', next_task,\n        'revision', revision\n    )\n    FROM jarvis_memory.project_checkpoints\n    WHERE project_key = $1::text\n) AS checkpoint;",
+        "options": {
+          "queryReplacement": "={{ [typeof $json.query?.project_key === 'string' ? $json.query.project_key : ''] }}"
+        }
+      },
+      "id": "132d51d5-377c-4302-8dcc-e489ee6e7a6c",
+      "name": "Read from PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [260, 0]
+    }
+  ],
+  "connections": {
+    "Checkpoint lookup": {"main": [[{"node": "Read from PostgreSQL", "type": "main", "index": 0}]]}
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

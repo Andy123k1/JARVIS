@@ -1,0 +1,56 @@
+{
+  "name": "JARVIS - Checkpoint smoke test",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "b8e04721-c0c8-40f8-bfb3-589ed51bd1ae",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT count(*)::integer AS seed_matches\nFROM jarvis_memory.save_project_checkpoint(\n    'copper-lantern-smoke-test', 'Copper Lantern (test)',\n    'Lighting pass complete', 'Test the shadows', 0\n);",
+        "options": {}
+      },
+      "id": "63423bd2-f2df-4886-bd29-98110f6186a4",
+      "name": "Seed fictional checkpoint",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT project_key, revision\nFROM jarvis_memory.save_project_checkpoint(\n    'copper-lantern-smoke-test', 'Copper Lantern (test)',\n    'Colour palette review complete', 'Test the palette in daylight', 1\n);",
+        "options": {}
+      },
+      "id": "fd61df8b-38d9-40ef-9809-3f984e418a3b",
+      "name": "Apply test update",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [520, 0]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT project_name, completed, next_task, revision,\n       (count(*) OVER ())::integer AS checkpoint_count\nFROM jarvis_memory.project_checkpoints\nWHERE project_key = 'copper-lantern-smoke-test';",
+        "options": {}
+      },
+      "id": "9cf0d646-a421-4677-ac39-8f6b68963b23",
+      "name": "Read current checkpoint",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [780, 0]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {"main": [[{"node": "Seed fictional checkpoint", "type": "main", "index": 0}]]},
+    "Seed fictional checkpoint": {"main": [[{"node": "Apply test update", "type": "main", "index": 0}]]},
+    "Apply test update": {"main": [[{"node": "Read current checkpoint", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}
