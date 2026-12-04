@@ -1,0 +1,84 @@
+(async () => {
+  const restore = false;
+  const token = localStorage.getItem("token");
+  if (!token) throw Error("Use the signed-in Open WebUI admin tab.");
+  // Compressed JSON containing the two preset prompts and the Pilot filter addition.
+  const packed = [
+__PAYLOAD__
+  ].join("");
+  const bytes = Uint8Array.from(atob(packed), char => char.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const config = await new Response(stream).json();
+  const id = "jarvis_personaforge_pilot";
+  const path = "/api/v1/functions/id/" + id;
+  const modelPath = "/api/v1/models/model/update";
+  const key = id + "_before_013";
+  const marker = "# JARVIS Pilot compact delivery 0.1.3";
+
+  async function api(url, data) {
+    const response = await fetch(url, {
+      method: data === undefined ? "GET" : "POST",
+      headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: data === undefined ? undefined : JSON.stringify(data)
+    });
+    if (!response.ok) throw Error(url + " returned HTTP " + response.status);
+    return response.json();
+  }
+
+  const [pilot, models] = await Promise.all([api(path), api("/api/v1/models/all")]);
+  const preset = models.find(row => row.id === "jarvis-personaforge-pilot");
+  const standard = models.find(row => row.id === "jarvis");
+  if (pilot?.id !== id || pilot.type !== "filter" || !pilot.is_active || pilot.is_global ||
+      preset?.base_model_id !== "qwen3:14b" || !preset.is_active || !preset.meta?.filterIds?.includes(id) ||
+      !standard || standard.meta?.filterIds?.includes(id))
+    throw Error("Could not verify the scoped PersonaForge Pilot.");
+
+  async function setPrompt(system) {
+    const updated = await api(modelPath, {...preset, params: {...preset.params, system}});
+    if (updated?.params?.system !== system) throw Error("Preset prompt verification failed.");
+  }
+  async function setSource(content, expected) {
+    const updated = await api(path + "/update", {id, name: pilot.name, meta: pilot.meta, content});
+    if (!updated?.is_active || !updated.content?.includes(expected))
+      throw Error("Pilot filter verification failed.");
+  }
+
+  const system = preset.params?.system;
+  const installed = pilot.content.includes(marker);
+  if (!restore && installed && system === config.system) {
+    console.log("Pilot 0.1.3 is already installed.");
+    return;
+  }
+  if (restore) {
+    const backup = JSON.parse(localStorage.getItem(key) || "null");
+    if (!backup || backup.system !== config.oldSystem || !backup.content.includes("version: 0.1.2"))
+      throw Error("Could not find the 0.1.2 backup in this browser.");
+    if (!installed || ![config.system, backup.system].includes(system))
+      throw Error("The current Pilot does not match the 0.1.3 update.");
+    if (system !== backup.system) await setPrompt(backup.system);
+    await setSource(backup.content, "version: 0.1.2");
+    console.log("Pilot 0.1.2 restored.");
+    return;
+  }
+
+  const oldVersion = /^([ \t]*version:[ \t]*)0\.1\.2[ \t]*\r?$/m;
+  if (!oldVersion.test(pilot.content) || system !== config.oldSystem ||
+      !pilot.content.includes("def render_personality("))
+    throw Error("The Pilot source or preset prompt differs from the expected 0.1.2 setup.");
+  localStorage.setItem(key, JSON.stringify({content: pilot.content, system}));
+  const content = pilot.content.replace(oldVersion, (_, prefix) => prefix + "0.1.3").trimEnd() + config.patch;
+  try {
+    await setSource(content, marker);
+    await setPrompt(config.system);
+  } catch (error) {
+    try {
+      await setPrompt(system);
+      await setSource(pilot.content, "version: 0.1.2");
+    } catch (rollbackError) {
+      throw Error(error.message + " Automatic restore failed: " + rollbackError.message +
+                  " The backup is in this browser.");
+    }
+    throw Error(error.message + " Pilot 0.1.2 restored.");
+  }
+  console.log("Pilot updated to 0.1.3.");
+})().catch(error => console.error("Pilot update:", error.message));

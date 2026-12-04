@@ -1,0 +1,137 @@
+"""Select evidence for the isolated PersonaForge pilot from Honcho's reply context."""
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+import json
+
+
+FACT_CATEGORIES = (
+    "confirmed_personal_facts",
+    "stated_preferences",
+    "personal_facts",
+    "previous_decisions",
+    "historical_events",
+    "shared_experiences",
+    "uncertain_or_conflicting",
+    "inferred_preferences",
+    "memory_conclusions",
+)
+PEERS = {"user": "jarvis-user", "assistant": "jarvis-assistant"}
+
+
+@dataclass(frozen=True)
+class Evidence:
+    kind: str
+    subject: str
+    text: str
+    certainty: str
+    source_ids: tuple[str, ...]
+    observed_at: str | None = None
+    complete: bool = False
+
+
+def _dialectic_evidence(memory: Mapping[str, object]) -> Evidence | None:
+    analysis = memory.get("memory_analysis")
+    if not isinstance(analysis, Mapping):
+        return None
+    text = analysis.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return None
+
+    source_ids = []
+    sources = analysis.get("sources")
+    if isinstance(sources, Mapping):
+        for kind in ("messages", "conclusions"):
+            ids = sources.get(kind)
+            if isinstance(ids, list):
+                source_ids.extend(item for item in ids[:8] if isinstance(item, str) and item.strip())
+    return Evidence("memory_analysis", PEERS["user"], text[:1000], "inferred", tuple(dict.fromkeys(source_ids)))
+
+
+def select_evidence(memory: Mapping[str, object], *, exact_quote: bool = False) -> tuple[Evidence, ...]:
+    """Keep relevant facts, excerpts and tentative analysis in a bounded evidence list."""
+    selected: list[Evidence] = []
+    seen: set[str] = set()
+    for category in FACT_CATEGORIES:
+        rows = memory.get(category)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            subject, text, source = row.get("subject"), row.get("text"), row.get("id")
+            if category in {"inferred_preferences", "memory_conclusions"} and subject != PEERS["user"]:
+                continue
+            if subject not in PEERS.values() or not isinstance(text, str) or not text.strip():
+                continue
+            if not isinstance(source, str) or not source or source in seen:
+                continue
+            sources = [source]
+            for field in ("message_sources", "conclusion_sources"):
+                links = row.get(field)
+                if isinstance(links, list):
+                    sources.extend(link for link in links[:6] if isinstance(link, str) and link)
+            observed_at = row.get("time")
+            certainty = row.get("certainty")
+            selected.append(Evidence(
+                category, subject, text[:420], certainty if isinstance(certainty, str) else "unknown",
+                tuple(dict.fromkeys(sources)), observed_at if isinstance(observed_at, str) else None,
+            ))
+            seen.add(source)
+
+    related = memory.get("related_session")
+    excerpts = [memory.get("conversation_evidence")]
+    if isinstance(related, dict):
+        excerpts.append(related.get("messages"))
+    speakers = PEERS if exact_quote else ("user",)
+    kind = "quotation" if exact_quote else "user_message"
+    for rows in excerpts:
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            speaker, text, source = row.get("speaker"), row.get("text"), row.get("source")
+            if not isinstance(speaker, str) or speaker not in speakers or not isinstance(text, str) or not text.strip():
+                continue
+            if not isinstance(source, str) or not source or source in seen:
+                continue
+            observed_at = row.get("time")
+            selected.append(Evidence(
+                kind, PEERS[speaker], text[:420], "source_excerpt", (source,),
+                observed_at if isinstance(observed_at, str) else None,
+                complete=row.get("complete") is True and len(text) <= 420,
+            ))
+            seen.add(source)
+
+    # Quote requests give the source excerpts room even when other evidence is present.
+    if exact_quote:
+        selected.sort(key=lambda item: item.kind != "quotation")
+    elif (analysis := _dialectic_evidence(memory)) is not None:
+        return (*selected[:11], analysis)
+    return tuple(selected[:12])
+
+
+def exact_assistant_quote(evidence: tuple[Evidence, ...], source_id: str) -> str | None:
+    """Return the complete text of a previously resolved assistant message."""
+    for item in evidence:
+        if item.kind == "quotation" and item.subject == PEERS["assistant"] and item.source_ids == (source_id,):
+            return item.text if item.complete else None
+    return None
+
+
+def format_evidence(evidence: tuple[Evidence, ...]) -> str:
+    return json.dumps([asdict(item) for item in evidence], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def regeneration_guidance(previous_replies: tuple[str, ...]) -> str:
+    """Keep reply alternatives as turn-local reference data."""
+    excerpts = [
+        json.dumps(reply[:420], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+        for reply in previous_replies
+    ]
+    return (
+        "The user requested another reply to the same message. Use a different opening "
+        "and a different angle. Keep factual details consistent. The previous wording is reference data.\n"
+        + "\n".join(f"<previous_reply>{excerpt}</previous_reply>" for excerpt in excerpts)
+    )

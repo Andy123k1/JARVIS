@@ -38,7 +38,7 @@ def residency(base_url, model, label):
     return active.get("context_length")
 
 
-def measure(base_url, model, prompt, thinking, context):
+def measure(base_url, model, prompt, thinking, context, *, expected_answer=None):
     options = {"temperature": 0, "num_predict": 512}
     if context:
         options["num_ctx"] = context
@@ -48,6 +48,7 @@ def measure(base_url, model, prompt, thinking, context):
     }
     first_token = first_answer = None
     emitted_thinking = False
+    answer = []
     start = perf_counter()
     with request(base_url, "/api/chat", payload) as response:
         for line in response:
@@ -60,6 +61,8 @@ def measure(base_url, model, prompt, thinking, context):
             message = event.get("message") or {}
             thought = message.get("thinking") or ""
             content = message.get("content") or ""
+            if expected_answer is not None:
+                answer.append(content)
             emitted_thinking |= bool(thought)
             if first_token is None and (thought or content):
                 first_token = elapsed
@@ -72,7 +75,7 @@ def measure(base_url, model, prompt, thinking, context):
 
     stats = {key: event.get(key, 0) for key in ("load_duration", "prompt_eval_duration", "eval_duration")}
     tokens = event.get("eval_count", 0)
-    return {
+    result = {
         "first_token_s": first_token, "first_answer_s": first_answer, "wall_s": elapsed,
         "server_s": round(event.get("total_duration", 0) / 1e9, 3),
         "load_ms": round(stats["load_duration"] / 1e6, 1),
@@ -82,6 +85,18 @@ def measure(base_url, model, prompt, thinking, context):
         "tokens_per_s": round(tokens * 1e9 / stats["eval_duration"], 1) if stats["eval_duration"] else None,
         "emitted_thinking": emitted_thinking, "done_reason": event.get("done_reason"),
     }
+    if expected_answer is not None:
+        result["exact_answer"] = " ".join("".join(answer).split()) == expected_answer
+    return result
+
+
+def long_context_prompt():
+    records = [f"Archive record {index:04d}: routine locker inspection completed, no follow-up required."
+               for index in range(420)]
+    records[17] = "Archive record 0017: the Cedar parcel code is ALPHA-7246."
+    records[347] = "Archive record 0347: the Harbor crate label is OMEGA-9031."
+    records.append("What are the Cedar parcel code and Harbor crate label? Return only the two values, separated by one space.")
+    return "\n".join(records)
 
 
 def main():
@@ -89,6 +104,7 @@ def main():
     parser.add_argument("url", help="Ollama API base URL")
     parser.add_argument("--model", default="qwen3:14b")
     parser.add_argument("--context", type=int, help="Override the context size for these requests")
+    parser.add_argument("--check-context", action="store_true", help="Check two facts in a long synthetic prompt")
     args = parser.parse_args()
     if args.context is not None and args.context <= 0:
         parser.error("--context must be positive")
@@ -117,6 +133,10 @@ def main():
                     result = measure(base_url, args.model, prompt, thinking, context)
                     timings[thinking].append(result["first_answer_s"])
                     print(f"Pair {pair} think={thinking}", result, flush=True)
+            if args.check_context:
+                result = measure(base_url, args.model, long_context_prompt(), False, context,
+                                 expected_answer="ALPHA-7246 OMEGA-9031")
+                print("Long-context check", result, flush=True)
         finally:
             if monitor is not None:
                 monitor.terminate()

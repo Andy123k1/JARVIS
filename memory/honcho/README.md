@@ -40,6 +40,328 @@ pct exec 107 -- docker logs --since 10m open-webui 2>&1 | rg 'JARVIS Honcho .* r
 
 For a configuration rollback, run the staged `upgrade.sh --rollback` with the backup directory printed by the installer. Paste the backup's `openwebui-honcho-filter.py` into the existing function. The database dump is for recovery if needed. A configuration rollback preserves conversations recorded after the upgrade.
 
+### Reduce repeated replies
+
+Filter `0.2.2` supplies raw prior assistant messages for requests that explicitly reference past JARVIS wording or recommendations. Ordinary replies use relevant user excerpts, conclusions and peer cards for both speakers, and relevant session summaries. Capture of both speakers continues through the existing outlet. [Filter source](../../integrations/honcho_memory.py) · [Matched generation comparison](../../benchmarks/README.md#compare-generated-replies-with-and-without-the-old-wording)
+
+Filter `0.2.3` applies the same explicit-recall rule to learned assistant behavioral observations. User behavioral observations, reviewed facts, preferences, decisions and conflicting evidence remain eligible for ordinary recall. Honcho retains its stored observations and source messages. [Memory trace](../../benchmarks/README.md#locate-repeated-wording-in-the-active-filters-memory)
+
+To stage the original `0.2.2` update with approval, run this on the Proxmox host. It reads the active function's source and stages an original and a merged copy in a new backup directory inside guest 107. It prints the merged Python source after checking its syntax.
+
+```bash
+pct exec 107 -- bash -se <<'JARVIS_STAGE_FILTER'
+set -euo pipefail
+umask 077
+cd /opt/jarvis-honcho
+mkdir -p backups
+backup=$(mktemp -d "$PWD/backups/reply-filter.XXXXXX")
+printf 'Backup directory in guest 107: %s\n' "$backup"
+docker exec -i open-webui python3 -B - >"$backup/before.py" <<'PY'
+import json
+import sqlite3
+
+with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True) as db:
+    rows = db.execute('''SELECT id, content FROM "function"
+                         WHERE name = ? AND type = ? AND is_active = 1''',
+                      ('JARVIS Honcho Memory', 'filter')).fetchall()
+    model = db.execute('SELECT meta FROM model WHERE id = ?', ('jarvis',)).fetchone()
+if len(rows) != 1 or not rows[0][1] or model is None:
+    raise SystemExit('Could not find the active JARVIS Honcho Memory function.')
+if rows[0][0] not in (json.loads(model[0] or '{}').get('filterIds') or []):
+    raise SystemExit('The active Honcho function is not attached to JARVIS.')
+print(rows[0][1], end='')
+PY
+python3 -B - "$backup" <<'PY'
+import ast
+import re
+import sys
+from pathlib import Path
+from textwrap import indent
+
+backup = Path(sys.argv[1])
+source = (backup / 'before.py').read_text()
+tree = ast.parse(source)
+lines = source.splitlines(keepends=True)
+edits = []
+
+def unique(nodes, label):
+    matches = list(nodes)
+    if len(matches) != 1:
+        raise SystemExit(f'Could not locate {label} in the installed filter. Original saved in {backup}.')
+    return matches[0]
+
+def replace_statement(old, new):
+    expected = ast.dump(ast.parse(old).body[0])
+    node = unique((item for item in ast.walk(tree) if isinstance(item, ast.stmt)
+                   and ast.dump(item) == expected), old.splitlines()[0])
+    edits.append((node.lineno - 1, node.end_lineno, indent(new + '\n', ' ' * node.col_offset)))
+
+marker = unique((item for item in tree.body if isinstance(item, ast.Assign) and
+                 any(isinstance(target, ast.Name) and target.id == 'LETTER_WORD' for target in item.targets)),
+                'LETTER_WORD')
+recall_pattern = r'''ASSISTANT_RECALL_REQUEST = re.compile(
+    r"\b(?:what|which|how)(?: exactly)? did you "
+    r"(?:say|tell|write|reply|answer|suggest|recommend|propose|promise|call|name|decide)\b"
+    r"|\bwhat you (?:said|told|wrote|suggested|recommended|proposed|promised|called|named|decided)\b"
+    r"|\b(?:(?:repeat|quote|recall|what was) your|(?:your|the) (?:old|last|earlier|previous|original)) "
+    r"(?:answer|reply|response|message|recommendation|suggestion|wording)\b",
+    re.IGNORECASE,
+)
+'''
+edits.append((marker.end_lineno, marker.end_lineno, recall_pattern))
+session = unique((item for item in tree.body if isinstance(item, ast.FunctionDef)
+                  and item.name == '_session_context'), '_session_context')
+expected_args = ast.parse('def f(result, session, terms, current, forgotten): pass').body[0].args
+if ast.dump(session.args) != ast.dump(expected_args):
+    raise SystemExit(f'The installed session helper has different arguments. Original saved in {backup}.')
+last_arg = session.args.args[-1]
+line = lines[last_arg.end_lineno - 1]
+column = last_arg.end_col_offset
+edits.append((last_arg.end_lineno - 1, last_arg.end_lineno, line[:column] + ', speakers' + line[column:]))
+
+replace_statement('messages = _history(result.get("messages"), terms, current, forgotten)',
+                  'messages = [item for item in _history(result.get("messages"), terms, current, forgotten)\n'
+                  '            if item["speaker"] in speakers]')
+replace_statement('if history:\n    context["conversation_evidence"] = history',
+                  'speakers = {"user", "assistant"} if ASSISTANT_RECALL_REQUEST.search(query) else {"user"}\n'
+                  'evidence = [item for item in history if item["speaker"] in speakers]\n'
+                  'if evidence:\n    context["conversation_evidence"] = evidence')
+replace_statement('prior = _session_context(additional.get("session"), sessions[0], terms, current_session, forgotten)',
+                  'prior = _session_context(additional.get("session"), sessions[0], terms, current_session, forgotten, speakers)')
+for start, end, replacement in sorted(edits, reverse=True):
+    lines[start:end] = [replacement]
+updated, count = re.subn(r'^version: 0\.2\.[01][ \t]*$', 'version: 0.2.2', ''.join(lines), flags=re.MULTILINE)
+if count != 1:
+    raise SystemExit(f'Expected an installed filter version of 0.2.0 or 0.2.1. Original saved in {backup}.')
+compile(updated, str(backup / 'after.py'), 'exec')
+(backup / 'after.py').write_text(updated)
+PY
+printf '\nCopy the Python source below, ending just above the Prepared source line.\n\n'
+cat "$backup/after.py"
+printf '\nPrepared source: %s/after.py\nOriginal source: %s/before.py\n' "$backup" "$backup"
+JARVIS_STAGE_FILTER
+```
+
+Open **Admin Panel → Functions → JARVIS Honcho Memory → Edit**. Replace the editor's Python source with the staged output and save under the existing function ID. To roll back, print the `before.py` path from guest 107 with `pct exec 107 -- cat <path>` and save that source in the same editor.
+
+In separate fresh saved JARVIS chats, rerun the conversational vacuum prompt, ask what JARVIS previously said about the vacuum, and repeat the animal recall check. Compare three generations of the conversational prompt, check that the explicit request can recall the old wording, and verify the expected recall items. Keep the model and chat temperature fixed for the comparison.
+
+#### Stage filter 0.2.3 from the active 0.2.2 source
+
+Run the following on Proxmox, then save the printed Python source in the existing **JARVIS Honcho Memory** function editor. This backs up the active code in guest 107 and verifies the candidate against the reviewed `0.2.3` syntax. To roll back, restore the printed `before.py` source in the same editor.
+
+```bash
+pct exec 107 -- python3 -B - <<'JARVIS_STAGE_023'
+import ast
+import hashlib
+import os
+import re
+import subprocess
+from pathlib import Path
+from tempfile import mkdtemp
+from textwrap import indent
+
+read_active = '''
+import json
+import sqlite3
+
+with sqlite3.connect('file:/app/backend/data/webui.db?mode=ro', uri=True) as db:
+    filters = db.execute(
+        'SELECT id, content FROM "function" WHERE name = ? AND type = ? AND is_active = 1',
+        ('JARVIS Honcho Memory', 'filter'),
+    ).fetchall()
+    preset = db.execute('SELECT meta FROM model WHERE id = ?', ('jarvis',)).fetchone()
+if len(filters) != 1 or not filters[0][1] or not preset:
+    raise SystemExit('Could not verify the active JARVIS Honcho Memory function.')
+if filters[0][0] not in (json.loads(preset[0] or '{}').get('filterIds') or []):
+    raise SystemExit('The active Honcho function is not attached to JARVIS.')
+print(filters[0][1], end='')
+'''
+original = subprocess.run(
+    ['docker', 'exec', '-i', 'open-webui', 'python3', '-B', '-'],
+    input=read_active.encode(), stdout=subprocess.PIPE, check=True,
+).stdout
+os.umask(0o077)
+root = Path('/opt/jarvis-honcho/backups')
+root.mkdir(parents=True, exist_ok=True)
+backup = Path(mkdtemp(prefix='reply-filter-023.', dir=root))
+(backup / 'before.py').write_bytes(original)
+print(f'Original source in guest 107: {backup}/before.py', flush=True)
+
+source = original.decode()
+tree = ast.parse(source.strip())
+
+def digest(parsed):
+    return hashlib.sha256(ast.unparse(parsed).encode()).hexdigest()
+
+if digest(tree) != '1ef92fe824df42b3795cd4ede4c6ec1a28db7ab2b9abd406c9ea49d9f299cff5':
+    raise SystemExit('The active source differs from the reviewed 0.2.2 filter.')
+
+lines = source.strip().splitlines(keepends=True)
+edits = []
+
+def replace_statement(before, after):
+    expected = ast.dump(ast.parse(before).body[0])
+    node = next(item for item in ast.walk(tree) if isinstance(item, ast.stmt) and ast.dump(item) == expected)
+    edits.append((node.lineno - 1, node.end_lineno, indent(after + '\n', ' ' * node.col_offset)))
+
+definition = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == '_conclusions')
+argument = definition.args.args[-1]
+line = lines[argument.end_lineno - 1]
+column = argument.end_col_offset
+edits.append((argument.end_lineno - 1, argument.end_lineno,
+              line[:column] + ', *, allow_assistant_behavior' + line[column:]))
+
+key = 'key = (peer, category, " ".join(content.casefold().split()))'
+replace_statement(key,
+                  'if not allow_assistant_behavior and peer == PEERS["assistant"] and category == "behavioral_observations":\n'
+                  '    continue\n' + key)
+header = 'for peer, result in zip(peers, (conclusions, assistant_conclusions)):'
+replace_statement(header + '\n    _conclusions(result, peer, context, seen, forgotten, review_key)',
+                  'recall_assistant = ASSISTANT_RECALL_REQUEST.search(query) is not None\n' + header +
+                  '\n    _conclusions(result, peer, context, seen, forgotten, review_key, allow_assistant_behavior=recall_assistant)')
+replace_statement('speakers = {"user", "assistant"} if ASSISTANT_RECALL_REQUEST.search(query) else {"user"}',
+                  'speakers = {"user", "assistant"} if recall_assistant else {"user"}')
+
+for start, end, replacement in sorted(edits, reverse=True):
+    lines[start:end] = [replacement]
+updated = re.sub(r'^version: 0\.2\.2$', 'version: 0.2.3', ''.join(lines), flags=re.MULTILINE) + '\n'
+if digest(ast.parse(updated)) != 'f84990adefc0492d362e72d2ed822d140023c466fb1acb2efb4459dcd398efc4':
+    raise SystemExit('The staged source differs from the reviewed 0.2.3 filter.')
+(backup / 'after.py').write_text(updated)
+print('\nCopy the Python below, ending just above the Prepared source line.\n')
+print(updated, end='')
+print(f'\nPrepared source in guest 107: {backup}/after.py')
+JARVIS_STAGE_023
+```
+
+### CPU embedding route
+
+With approval for the Honcho API and deriver restart, run `bash route_embeddings_cpu.sh` inside guest 107. The script uses the validated `qwen3-embedding:0.6b` digest, Ollama `0.40.19`, two inference threads and a 3 GiB memory limit on Honcho's internal data network. The downloader and CPU service use the same model directory on a dedicated volume. Before recreating the API and deriver, the script backs up the routing and database and checks both endpoints against the benchmark digest from each Honcho service. If a digest differs, it prints the reported and expected values and stops. The post-switch check uses existing message search and checks both peers' conclusions. [Embedding benchmarks](../../benchmarks/README.md#honcho-embedding-placement-comparison)
+
+Run `bash route_embeddings_cpu.sh --check` to repeat the live checks. Run `bash route_embeddings_cpu.sh --rollback BACKUP_DIRECTORY` with the printed path to restore the desktop route and stop the CPU endpoint. The installer also attempts that rollback if the switch fails. The database dump is for recovery, and a route rollback preserves newer Honcho records.
+
+### Worker context trial
+
+In guest 107, run `bash trial_deriver_context.sh` with approval to update the desktop Ollama catalog and restart the background deriver. It creates an alias of the installed Qwen3 14B Q4_K_M with the 12,228-token context requested by Open WebUI. It checks that the alias refers to the same weights and preserves the prompt and generation settings, then applies the alias only to the deriver. Check two ordinary saved chat turns and their subsequent derivation in the desktop journal to verify runner reuse and capture GPU memory and load timings.
+
+Run `bash trial_deriver_context.sh --rollback BACKUP_DIRECTORY` in guest 107 with the printed backup path to restore the previous worker model and restart the deriver. The launcher also attempts this rollback if worker startup or verification fails.
+
+Ollama publishes the worker alias in its model list. To hide it from the normal chat picker, open Open WebUI **Settings → Admin → Models**, find `qwen3:14b-12228`, and choose **Hide Model** from that row's **More Options** menu. This saves visibility in Open WebUI. Honcho uses the Ollama alias directly. In a new chat, select only **JARVIS** and use **Set as default** in the model picker to save the choice for your account. [Model visibility](https://github.com/open-webui/open-webui/blob/v0.13.5/src/lib/components/admin/Settings/Models/ModelMenu.svelte#L80) · [Personal model default](https://github.com/open-webui/open-webui/blob/v0.13.5/src/lib/components/chat/ModelSelector.svelte#L31)
+
+#### Align session summaries
+
+With the worker context trial active, use the same alias for session summaries. This changes one worker setting and briefly restarts the deriver. The printed backup can be passed to the trial script's `--rollback` option to restore the derivation-only trial configuration.
+
+Run on the Proxmox host.
+
+```bash
+pct exec 107 -- bash -se <<'JARVIS_SUMMARY'
+set -euo pipefail
+umask 077
+cd /opt/jarvis-honcho
+exec 9>.honcho-upgrade.lock
+flock -n 9
+
+compose=(docker compose --env-file honcho.env -f compose.yaml)
+backup=$(mktemp -d "$PWD/backups/deriver-context.XXXXXX")
+cp -p -- compose.yaml "$backup/compose.yaml"
+python3 - "$backup" <<'PY'
+import sys
+from pathlib import Path
+
+backup = Path(sys.argv[1])
+config = (backup / "compose.yaml").read_text()
+mounts = "    volumes: *tokenizer-cache\n"
+old = (
+    '    entrypoint: ["python", "-m", "src.deriver"]\n'
+    "    environment:\n"
+    "      <<: *honcho-env\n"
+    "      DERIVER_MODEL_CONFIG__MODEL: qwen3:14b-12228\n"
+    + mounts
+)
+if config.count(old) != 1:
+    raise SystemExit("Could not locate the active worker trial configuration.")
+new = old.replace(mounts, "      SUMMARY_MODEL_CONFIG__MODEL: qwen3:14b-12228\n" + mounts)
+(backup / "compose.trial.yaml").write_text(config.replace(old, new))
+PY
+cmp -s compose.yaml "$backup/compose.yaml"
+cp -- "$backup/compose.trial.yaml" "$backup/compose.next.yaml"
+chmod --reference=compose.yaml "$backup/compose.next.yaml"
+printf 'Rollback backup: %s\n' "$backup"
+rollback() {
+    if cmp -s compose.yaml "$backup/compose.trial.yaml"; then
+        flock -u 9
+        bash ./trial_deriver_context.sh --rollback "$backup" </dev/null ||
+            printf 'Restore needs attention. Backup: %s\n' "$backup" >&2
+    fi
+}
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+mv -- "$backup/compose.next.yaml" compose.yaml
+"${compose[@]}" config --quiet </dev/null
+"${compose[@]}" up -d --no-deps --pull never --wait --wait-timeout 120 deriver </dev/null
+"${compose[@]}" exec -T deriver python -c '
+from src.config import settings
+models = (settings.DERIVER.MODEL_CONFIG.model, settings.SUMMARY.MODEL_CONFIG.model)
+if models != ("qwen3:14b-12228",) * 2:
+    raise SystemExit("The worker has unexpected model settings.")
+print("Memory derivation and session summaries use qwen3:14b-12228.")
+' </dev/null
+trap - EXIT
+printf '%s\n' 'Summary context change applied.'
+JARVIS_SUMMARY
+```
+
+For an immediate inference check, warm the native chat runner and call the installed Honcho short-summary function with fictional text. This exercises the summary model setting directly without enqueuing work. Use the printed UTC interval to match the request against the desktop Ollama journal and check for a context reload.
+
+```bash
+pct exec 107 -- docker exec -i jarvis-honcho-deriver-1 python - <<'JARVIS_PROBE'
+import asyncio
+import json
+import os
+from datetime import datetime, timezone
+from urllib.request import ProxyHandler, Request, build_opener
+
+# Import in the worker's startup order without running the worker loop.
+from src.deriver import __main__ as worker
+from src.utils.summarizer import create_short_summary
+from src.utils.tokens import estimate_tokens
+
+desktop = "http://192.168.68.84:11434"
+model = worker.settings.SUMMARY.MODEL_CONFIG.model
+if model != "qwen3:14b-12228" or os.environ.get("LLM_OPENAI_BASE_URL") != desktop + "/v1":
+    raise SystemExit("The live summary model or Ollama address differs from the worker trial.")
+
+warmup = {
+    "model": "qwen3:14b",
+    "messages": [{"role": "user", "content": "Reply with OK."}],
+    "stream": False,
+    "think": False,
+    "options": {"num_ctx": 12228, "num_predict": 8},
+}
+client = build_opener(ProxyHandler({}))
+request = Request(desktop + "/api/chat", json.dumps(warmup).encode(),
+                  {"Content-Type": "application/json"})
+with client.open(request, timeout=30) as response:
+    result = json.load(response)
+if not result.get("done"):
+    raise SystemExit("Native chat warmup did not complete.")
+
+sample = "User: The fictional lighthouse inspection is Tuesday.\nAssistant: I will bring the checklist."
+
+async def test_summary():
+    return await asyncio.wait_for(create_short_summary(sample, estimate_tokens(sample)), timeout=30)
+
+print("Summary start UTC", datetime.now(timezone.utc).isoformat(timespec="milliseconds"), flush=True)
+result = asyncio.run(test_summary())
+if not isinstance(result.content, str) or not result.content.strip():
+    raise SystemExit("The summary call returned empty text.")
+print("Summary verified UTC", datetime.now(timezone.utc).isoformat(timespec="milliseconds"), model)
+JARVIS_PROBE
+```
+
 To pause capture, remove the Honcho filter from Experimental. To stop the service and keep the Honcho database, run:
 
 ```bash
@@ -64,7 +386,7 @@ docker compose -f memory/honcho/compose.fixture.yaml exec -T api python - < memo
 
 Use a new cache directory for the fixture. The helper downloads two public tokenizer tables, checks them against tiktoken's SHA-256 values and stores the verified bytes under the filenames Honcho's tokenizer will read. The runtime mounts the cache read-only. [tiktoken table checksums](https://github.com/openai/tiktoken/blob/main/tiktoken_ext/openai_public.py)
 
-The smoke test checks workspace-scoped authentication and ingests separately authored user and assistant turns. Once the background work is complete, it checks that a fresh session has its own history and that the source conversation and both peers' own and directional representations remain available. Keep the fixture environment variables in the same shell. Stop it and remove its synthetic data volume after the test:
+The smoke test checks workspace-scoped authentication and ingests separately authored user and assistant turns. Once the background work is complete, it checks that a fresh session has its own history and that the source conversation and both peers' own and directional representations remain available. It also compares two otherwise identical ingest sessions with `reasoning.enabled` set to `false` and `true`. Both must retain their messages. Only the enabled control should produce conclusions. Keep the fixture environment variables in the same shell. Stop it and remove its synthetic data volume after the test:
 
 ```bash
 docker compose -f memory/honcho/compose.fixture.yaml down --volumes
@@ -81,6 +403,25 @@ Evaluate candidates against the same fictional conversations, including changing
 | Qwen3-Embedding 0.6B | CPU embedding candidate | Budget about 1–2 GiB RAM. Verify the Ollama endpoint's output against the published 1,024-dimensional default before creating a real vector store. |
 
 Start with one worker and measure the API, database and deriver on top of that budget. Guest 107 last reported 8 GiB and two CPUs, and it already runs the working voice, web and automation services. Check current host and guest headroom before choosing placement. A separate Proxmox guest is a candidate for the evaluation. Keep the RTX 4080 SUPER's current Qwen3 14B runner available for chat while comparing memory models. [Ollama transport and output modes](https://github.com/plastic-labs/honcho/blob/v3.8.0/docs/v3/contributing/configuration.mdx) · [Qwen3 embedding dimensions](https://github.com/QwenLM/Qwen3-Embedding#available-models)
+
+## Observation quality before PersonaForge
+
+Judge initial derivation and Dream consolidation separately. Honcho `v3.8.0` labels message-derived conclusions `explicit` and links their cited messages when available. Dream adds deductive, inductive, and contradiction conclusions with links to supporting conclusions. Inspect the original citations, what a Dream run created or removed, and any peer-card changes. A completed Dream job establishes that the job ran. Review its changes to evaluate memory quality. [Conclusion schema](https://github.com/plastic-labs/honcho/blob/v3.8.0/src/schemas/api.py#L1134) · [Dream audit API](https://github.com/plastic-labs/honcho/blob/v3.8.0/src/routers/dreams.py#L24)
+
+Use fictional evidence in an isolated workspace for the quality comparison. Collect the initial observations from both peers, then compare them with the results after Dream. Keep the inference model and input identical when testing a change to extraction or consolidation guidance.
+
+| Case | Expected evidence |
+|---|---|
+| One-off joke or routine test | The chat evidence is available on request. The reply text is not promoted into a durable assistant trait. |
+| Stated preference and later correction | The user peer retains the current preference and its source. The earlier preference remains dated history. |
+| JARVIS repeats a user preference | The preference continues to belong to the user. |
+| Explicit assistant commitment | The assistant peer retains the commitment with its supporting message. |
+| Similar behavior across independent sessions | A supported behavior observation uses a short description of the pattern and cites the distinct examples. |
+| Unresolved discrepancy | Recall exposes the uncertainty. Dream preserves the evidence and any owner-confirmed correction. |
+
+Compare recall before and after consolidation, including the existing preference and exact-quote checks. Use the workspace policy and active worker configuration as the baseline. Change the extraction guidance if the error first appears in an explicit conclusion. Change consolidation guidance if a Dream run creates or amplifies it. [Live audit](../../benchmarks/README.md#audit-honcho-derivation-and-dream)
+
+Honcho accepts `reasoning.enabled: false` for individual ingested records. It skips their direct representation queue entries and retains the source messages. The isolated mixed-session probe confirmed that a history-only turn between two eligible turns by the same peer still entered their shared derivation prompt as target-authored evidence. Use separate sessions for history-only tests. Evaluate durable and casual content within the same message separately before changing ordinary-chat admission. [Ingest queue test](https://github.com/plastic-labs/honcho/blob/v3.8.0/tests/deriver/test_ingest_enqueue.py#L148) · [Batch context](https://github.com/plastic-labs/honcho/blob/v3.8.0/src/deriver/queue_manager.py#L1125) · [Mixed-session result](../../benchmarks/README.md#observation-extraction-and-admission)
 
 ## Open WebUI integration contract
 

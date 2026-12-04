@@ -1,7 +1,7 @@
 """
 title: JARVIS Honcho Memory
 description: Loads relevant user and JARVIS memories and records completed Experimental chats.
-version: 0.2.1
+version: 0.2.4
 """
 
 import asyncio
@@ -28,6 +28,14 @@ FORGOTTEN = CONFIG.with_name(".jarvis-honcho-forgotten")
 WORKSPACE = "/v3/workspaces/jarvis-experimental"
 PEERS = {"user": "jarvis-user", "assistant": "jarvis-assistant"}
 LETTER_WORD = re.compile(r"[^\W\d_]{5,}")
+ASSISTANT_RECALL_REQUEST = re.compile(
+    r"\b(?:what|which|how)(?: exactly)? did you "
+    r"(?:say|tell|write|reply|answer|suggest|recommend|propose|promise|call|name|decide)\b"
+    r"|\bwhat you (?:said|told|wrote|suggested|recommended|proposed|promised|called|named|decided)\b"
+    r"|\b(?:(?:repeat|quote|recall|what was) your|(?:your|the) (?:old|last|earlier|previous|original)) "
+    r"(?:answer|reply|response|message|recommendation|suggestion|wording)\b",
+    re.IGNORECASE,
+)
 COMMON = {"about", "could", "dozen", "their", "there", "these", "think", "those", "would", "which", "please"}
 COMMON |= {"jarvis", "remember", "mentioned", "talked", "before", "current", "should", "suggest", "hello", "thanks"}
 MEMORY_KINDS = "fact|preference|event|decision|shared|behavior|uncertain"
@@ -102,7 +110,7 @@ def _history(result, terms, session, forgotten):
     return evidence[:4]
 
 
-def _conclusions(result, peer, categories, seen, forgotten, token):
+def _conclusions(result, peer, categories, seen, forgotten, token, *, allow_assistant_behavior):
     if not isinstance(result, list):
         return
     for item in result:
@@ -135,6 +143,8 @@ def _conclusions(result, peer, categories, seen, forgotten, token):
             category = "inferred_preferences"
         elif kind == "preference":
             certainty = "reported_preference"
+        if not allow_assistant_behavior and peer == PEERS["assistant"] and category == "behavioral_observations":
+            continue
         key = (peer, category, " ".join(content.casefold().split()))
         if key in seen:
             continue
@@ -157,7 +167,7 @@ def _peer_card(result, peer, terms, context):
                                                     "source": "honcho_peer_card", "certainty": "summary"})
 
 
-def _session_context(result, session, terms, current, forgotten):
+def _session_context(result, session, terms, current, forgotten, speakers):
     if not isinstance(result, dict) or result.get("id") != session:
         return {}
     context = {"session": session}
@@ -165,13 +175,14 @@ def _session_context(result, session, terms, current, forgotten):
     if isinstance(summary, dict) and isinstance(summary.get("content"), str) and terms.intersection(_terms(summary["content"])):
         context["summary"] = {"text": summary["content"][:550], "time": summary.get("created_at"),
                               "through_message": summary.get("message_id"), "certainty": "summary"}
-    messages = _history(result.get("messages"), terms, current, forgotten)
+    messages = [item for item in _history(result.get("messages"), terms, current, forgotten)
+                if item["speaker"] in speakers]
     if messages:
         context["messages"] = messages[:2]
     return context if len(context) > 1 else {}
 
 
-async def _scope(user, metadata, model):
+async def _scope(user, metadata, model, *, model_id="jarvis"):
     if any(metadata.get(key) for key in ("task", "internal", "subagent", "automation_id")):
         return None
     chat_id, user_message_id = metadata.get("chat_id"), metadata.get("user_message_id")
@@ -183,7 +194,7 @@ async def _scope(user, metadata, model):
         return None
     if not isinstance(config, dict) or not isinstance(config.get("token"), str) or not config["token"]:
         return None
-    if model.get("id") != "jarvis" or user.get("id") != config.get("owner_id"):
+    if model.get("id") != model_id or user.get("id") != config.get("owner_id"):
         return None
     chat = await Chats.get_chat_by_id(chat_id)
     if not chat or chat.user_id != user.get("id"):
@@ -228,16 +239,16 @@ class Filter:
     def __init__(self):
         self.valves = self.Valves()
 
-    async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict) -> dict:
-        scope = await _scope(__user__, __metadata__, __model__)
+    async def recall_context(self, user, metadata, model, *, model_id="jarvis"):
+        scope = await _scope(user, metadata, model, model_id=model_id)
         if scope is None:
-            return body
+            return None, False
         token, chat_id, message_id, forgotten, review_key = scope
         message = await Chats.get_message_by_id_and_message_id(chat_id, message_id) or {}
         query = _text(message)[:1600] if message.get("role") == "user" else ""
         terms = _terms(query)
         if not terms:
-            return body
+            return {}, False
 
         started = monotonic()
         peers = tuple(PEERS.values())
@@ -251,14 +262,17 @@ class Filter:
         )
         context = {}
         seen = set()
+        recall_assistant = ASSISTANT_RECALL_REQUEST.search(query) is not None
         for peer, result in zip(peers, (conclusions, assistant_conclusions)):
-            _conclusions(result, peer, context, seen, forgotten, review_key)
+            _conclusions(result, peer, context, seen, forgotten, review_key, allow_assistant_behavior=recall_assistant)
         for peer, result in zip(peers, (user_card, assistant_card)):
             _peer_card(result, peer, terms, context)
         current_session = f"chat-{chat_id}"
         history = _history(matches, terms, current_session, forgotten)
-        if history:
-            context["conversation_evidence"] = history
+        speakers = {"user", "assistant"} if recall_assistant else {"user"}
+        evidence = [item for item in history if item["speaker"] in speakers]
+        if evidence:
+            context["conversation_evidence"] = evidence
 
         sessions = list(dict.fromkeys(item["session"] for item in history if _session_id(item["session"])))
         mode = self.valves.memory_mode
@@ -275,7 +289,7 @@ class Filter:
             }, 10.0 if mode == "deep" else 7.0)
         additional = dict(zip(reads, await asyncio.gather(*reads.values(), return_exceptions=True)))
         if sessions:
-            prior = _session_context(additional.get("session"), sessions[0], terms, current_session, forgotten)
+            prior = _session_context(additional.get("session"), sessions[0], terms, current_session, forgotten, speakers)
             if prior:
                 context["related_session"] = prior
         result = additional.get("dialectic")
@@ -294,6 +308,10 @@ class Filter:
                         "returned" if "memory_analysis" in context else "unavailable" if needs_analysis else "skipped",
                         "returned" if "related_session" in context else "skipped_or_unavailable")
 
+        return context, recall_assistant
+
+    async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict) -> dict:
+        context, _ = await self.recall_context(__user__, __metadata__, __model__)
         if context:
             data = json.dumps(context, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
             instructions = (
