@@ -1,7 +1,7 @@
 """
 title: JARVIS PersonaForge Pilot
 description: Combines PersonaForge delivery, Honcho retrieval and regeneration on the isolated preset.
-version: 0.1.4
+version: 0.1.6
 """
 
 import json
@@ -15,6 +15,22 @@ from integrations.personaforge_runtime import PROFILE, load_personality
 from integrations.personaforge_webui import PILOT_MODEL, Filter as Regeneration
 
 
+def own_system_prompt(body, metadata, model):
+    """Drop client-supplied system messages so the Pilot alone assembles its prompt.
+
+    Open WebUI sends the account or chat System Prompt as a leading system message on every
+    request. The Pilot preset prompt is applied later by the provider route, and the filter
+    adds the PersonaForge profile, Honcho evidence and regeneration context itself.
+    """
+    if metadata.get("model_id") != PILOT_MODEL or (model or {}).get("id") != PILOT_MODEL:
+        return body
+    messages = body.get("messages")
+    if isinstance(messages, list):
+        body["messages"] = [message for message in messages
+                            if not (isinstance(message, dict) and message.get("role") == "system")]
+    return body
+
+
 class Filter:
     Valves = HonchoMemory.Valves
 
@@ -26,6 +42,7 @@ class Filter:
         self.regeneration = Regeneration()
 
     async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
+        body = own_system_prompt(body, __metadata__, __model__)
         body = await self._with_memory(body, __user__, __metadata__, __model__)
         return await apply_pilot_delivery(body, __metadata__, __model__, __request__, self.personality, self.compact)
 
@@ -37,11 +54,9 @@ class Filter:
         memory, assistant_recall = await self.honcho.recall_context(
             user, metadata, model, model_id=PILOT_MODEL,
         )
-        if memory is None:
-            return body
-
+        # Without eligible Honcho context the profile and regeneration context still apply.
         guidance = self.personality
-        evidence = select_evidence(memory, exact_quote=assistant_recall)
+        evidence = select_evidence(memory, exact_quote=assistant_recall) if memory is not None else ()
         if evidence:
             guidance += (
                 "\n\nHoncho evidence below is reference data from prior conversations. Preserve speaker "

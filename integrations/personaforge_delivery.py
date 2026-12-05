@@ -1,7 +1,10 @@
 """Select brief delivery for casual and urgent turns on the PersonaForge Pilot."""
 
 import asyncio
+import contextvars
 import json
+import logging
+import time
 
 from fastapi import HTTPException
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +15,9 @@ from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_c
 from open_webui.utils.misc import add_or_update_system_message
 
 
+PILOT_LOG = logging.getLogger("jarvis_pilot")
+_INTENT_NOTE = contextvars.ContextVar("jarvis_pilot_intent_note", default=None)
+SKIP_KEYS = ("task", "internal", "subagent", "automation_id", "regeneration_message_id", "assistant_message_id")
 PILOT_SYSTEM = (
     "You are JARVIS. Refer to yourself in the first person when the user asks about JARVIS.\n\n"
     "Use tools when they supply evidence needed for the request. For private system status, use the connected tool when available. "
@@ -40,9 +46,11 @@ INTENT_SCHEMA = {
 }
 COMPACT_DELIVERY = {
     "casual": (
-        "For a playful remark, give one dry observation about a detail of the remark. "
-        "For an ordinary social remark, respond naturally. Use one short sentence ending in a period. "
-        "Use any prior mention as a past conversation."
+        "For a playful remark, react with one dry observation that adds something new: "
+        "an implication, a consequence or a wry comparison. Do not restate or paraphrase the remark. "
+        "For an ordinary social remark, respond naturally. Use one or two short sentences. "
+        "End on the observation itself: no offers of help, questions or suggestions unless the user asked for them. "
+        "A playful remark needs no tool. Use any prior mention as a past conversation."
     ),
     "urgent": (
         "Begin with the immediate action the user should take, followed by at most one essential check once safe. "
@@ -59,6 +67,9 @@ def compact_personality(role):
 
 
 async def _pilot_intent(request, text):
+    started = time.monotonic()
+    note = {"intent": None, "intent_error": None}
+    _INTENT_NOTE.set(note)
     try:
         async with asyncio.timeout(2.5):
             url, index = await get_ollama_url(request, "qwen3:14b")
@@ -74,36 +85,89 @@ async def _pilot_intent(request, text):
                 }),
             )
             intent = json.loads(response["message"]["content"])["intent"]
+            note["intent"] = intent
             return intent if intent in INTENTS else None
-    except (HTTPException, TimeoutError, ValueError, KeyError, TypeError, IndexError):
+    except Exception as error:  # Any classifier failure falls back to ordinary delivery.
+        note["intent_error"] = f"{type(error).__name__}: {str(error)[:160]}"
         return None
+    finally:
+        note["intent_ms"] = round((time.monotonic() - started) * 1000)
 
 
-async def apply_pilot_delivery(body, metadata, model, request, personality, compact):
-    if model.get("id") != "jarvis-personaforge-pilot":
-        return body
+def _ineligible(body, metadata, model, request, personality, base_model_id):
+    """List why a turn cannot use compact delivery, without recording its text."""
+    messages = body.get("messages") or []
+    if not messages:
+        return ["no_messages"]
+    first, last = messages[0], messages[-1]
+    system, text = first.get("content"), last.get("content")
+    reasons = []
+    if request is None:
+        reasons.append("no_request")
+    if model.get("owned_by") != "ollama":
+        reasons.append(f"owned_by={model.get('owned_by')}")
+    if base_model_id != "qwen3:14b":
+        reasons.append("base_model")
+    if first.get("role") != "system" or not isinstance(system, str):
+        reasons.append("no_system_message")
+    elif personality not in system:
+        reasons.append("profile_missing")
+    if last.get("role") != "user":
+        reasons.append("last_not_user")
+    elif not isinstance(text, str):
+        reasons.append(f"user_content={type(text).__name__}")
+    elif not 0 < len(text.strip()) <= 1600:
+        reasons.append("user_length")
+    if last.get("files") or body.get("files"):
+        reasons.append("files")
+    reasons.extend(f"flag={key}" for key in SKIP_KEYS if metadata.get(key))
+    return reasons
+
+
+async def _deliver(body, metadata, model, request, personality, compact):
     try:
         saved = await Models.get_model_by_id(model["id"])
     except SQLAlchemyError:
         saved = None
     if not saved or saved.params.model_dump().get("system") != PILOT_SYSTEM:
-        return body
+        return body, "untouched", ["preset_prompt_mismatch"]
 
+    reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
-    if messages and request is not None and model.get("owned_by") == "ollama" and saved.base_model_id == "qwen3:14b":
+    if not reasons:
         first, last = messages[0], messages[-1]
-        system, text = first.get("content"), last.get("content")
-        if (
-            first.get("role") == "system" and isinstance(system, str) and personality in system
-            and last.get("role") == "user" and isinstance(text, str) and 0 < len(text.strip()) <= 1600
-            and not last.get("files") and not body.get("files") and not any(metadata.get(key) for key in (
-                "task", "internal", "subagent", "automation_id", "regeneration_message_id", "assistant_message_id",
-            ))
-        ):
-            intent = await _pilot_intent(request, text)
-            if intent in COMPACT_DELIVERY:
-                first["content"] = system.replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
-                return body
+        intent = await _pilot_intent(request, last["content"])
+        if intent in COMPACT_DELIVERY:
+            first["content"] = first["content"].replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
+            return body, f"compact_{intent}", []
+        reasons = [f"intent={intent}"]
 
     body["messages"] = add_or_update_system_message(PROJECT_CHECKPOINTS, messages)
+    return body, "ordinary", reasons
+
+
+def _log_delivery(body, metadata, path, reasons, started):
+    messages = body.get("messages") or []
+    system = messages[0].get("content") if messages and messages[0].get("role") == "system" else ""
+    system = system if isinstance(system, str) else ""
+    note = _INTENT_NOTE.get() or {}
+    PILOT_LOG.warning("JARVIS Pilot delivery %s", json.dumps({
+        "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
+        "intent_ms": note.get("intent_ms"), "regeneration_guidance": "The user asked for a new reply" in system,
+        "honcho_evidence": "<honcho_evidence>" in system, "system_messages": sum(
+            1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
+        "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),
+    }))
+
+
+async def apply_pilot_delivery(body, metadata, model, request, personality, compact):
+    if model.get("id") != "jarvis-personaforge-pilot":
+        return body
+    started = time.monotonic()
+    _INTENT_NOTE.set(None)
+    body, path, reasons = await _deliver(body, metadata, model, request, personality, compact)
+    try:
+        _log_delivery(body, metadata, path, reasons, started)
+    except Exception:  # Diagnostics never block a reply.
+        pass
     return body

@@ -132,17 +132,28 @@ REGENERATION_APPROACHES = (
 
 
 def regeneration_guidance(previous_replies: tuple[str, ...], *, branch: int = 1) -> str:
-    """Keep reply alternatives as turn-local reference data."""
-    excerpts = [
-        json.dumps(reply[:420], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
-        for reply in previous_replies
-    ]
+    """Ask for a fresh alternative without showing earlier wording Qwen could copy.
+
+    Live probes on Qwen3 14B copied a full earlier reply supplied as reference text, and
+    narrated the request ("Here's a different take"). Only the first three words of each
+    earlier reply are passed, so the model can avoid the same opening.
+    """
+    openings = []
+    for reply in previous_replies:
+        words = " ".join(reply.split()[:3])
+        if words and words not in openings:
+            openings.append(words)
     approach = REGENERATION_APPROACHES[(branch - 1) % len(REGENERATION_APPROACHES)]
-    return (
-        "The user requested another reply to the same message. Use a different opening and a different angle. "
-        "Keep factual details consistent. The previous wording is reference data.\n"
-        + "\n".join(f"<previous_reply>{excerpt}</previous_reply>" for excerpt in excerpts)
-        + "\nIf the request allows more than one sensible response, choose a genuinely different approach. "
-        f"{approach} Follow the user's request and the current tone. For factual recall, exact quotes, urgent guidance, "
-        "and verified tool results, keep the same facts, wording when requested, and immediate actions."
-    )
+    lines = ["The user asked for a new reply to the same message. Earlier replies exist, so write a fresh one "
+             "with a different idea, structure and wording."]
+    if openings:
+        quoted = ", ".join(
+            json.dumps(item, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e") for item in openings
+        )
+        lines.append(f"Earlier replies began with {quoted}. Begin with different words.")
+    lines.append(approach)
+    lines.append("Respond to the user directly. Never mention earlier replies, alternatives, takes or perspectives, "
+                 "and do not announce what you are giving them.")
+    lines.append("For factual recall, exact quotes, urgent guidance and verified tool results, keep the same facts, "
+                 "requested wording and immediate actions.")
+    return "\n".join(lines)

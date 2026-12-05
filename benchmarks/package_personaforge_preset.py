@@ -69,7 +69,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated read-only Honcho and PersonaForge pilot.\n'
-        'version: 0.1.4\n"""',
+        'version: 0.1.7\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -135,6 +135,103 @@ def build_regeneration_update():
     return render_update({"patch": "\n\n" + patch + "\n"}, "personaforge_regeneration_update.js.in")
 
 
+PATCH_015_WRAPPER = """
+_PilotBefore015 = Filter
+
+
+class Filter(_PilotBefore015):
+    async def inlet(self, body, __user__, __metadata__, __model__, __request__=None):
+        body = own_system_prompt(body, __metadata__, __model__)
+        body = await super().inlet(body, __user__, __metadata__, __model__, __request__)
+        if __metadata__.get("model_id") != PILOT_MODEL or (__model__ or {}).get("id") != PILOT_MODEL:
+            return body
+        messages = body.get("messages") or []
+        system = " ".join(str(message.get("content") or "") for message in messages
+                          if isinstance(message, dict) and message.get("role") == "system")
+        try:
+            compact = compact_personality(ROLE)
+        except Exception:
+            compact = None
+        if self.personality not in system and (compact is None or compact not in system):
+            # Honcho returned no eligible context, so the base filter skipped the profile and regeneration.
+            body["messages"] = add_or_update_system_message(self.personality, messages, append=True)
+            regeneration = getattr(self, "regeneration", None)
+            if regeneration is not None and "The user asked for a new reply to the same message" not in system:
+                body = await regeneration.inlet(body, __user__, __metadata__)
+        return body
+"""
+# Installed either as the full 0.1.3 bundle or as 0.1.2 plus the 0.1.3 in-place update.
+UPDATE_015_ANY_OF = ("PersonaForgePilot = Filter", "# JARVIS Pilot compact delivery 0.1.3")
+UPDATE_015_REQUIRED = (
+    "# JARVIS Pilot approach regeneration 1",
+    "async def apply_pilot_delivery(",
+    "COMPACT_DELIVERY = ",
+    "def regeneration_guidance(",
+    "add_or_update_system_message",
+    "PILOT_MODEL = ",
+)
+
+
+def top_level(path, *names):
+    module = ast.parse(path.read_text(encoding="utf-8"))
+    found = {}
+    for node in module.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names:
+            found[node.name] = node
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if getattr(target, "id", None) in names:
+                    found[target.id] = node
+    missing = set(names) - found.keys()
+    if missing:
+        raise SystemExit(f"Missing definitions in {path.name}: {sorted(missing)}")
+    return [ast.unparse(found[name]) for name in names]
+
+
+def build_015_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.1.5",
+        *top_level(integrations / "personaforge_delivery.py", "COMPACT_DELIVERY"),
+        *top_level(integrations / "personaforge_bridge.py", "REGENERATION_APPROACHES", "regeneration_guidance"),
+        *top_level(integrations / "personaforge_preset.py", "own_system_prompt"),
+        PATCH_015_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "required": list(UPDATE_015_REQUIRED),
+              "anyOf": list(UPDATE_015_ANY_OF), "system": system}
+    return render_update(config, "personaforge_015_update.js.in")
+
+
+def build_016_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join(("# JARVIS Pilot 0.1.6", *top_level(integrations / "personaforge_delivery.py", "COMPACT_DELIVERY")))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system,
+              "required": ["# JARVIS Pilot 0.1.5", "COMPACT_DELIVERY = ", "async def apply_pilot_delivery("]}
+    return render_update(config, "personaforge_016_update.js.in")
+
+
+def build_017_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.1.7\nimport contextvars\nimport logging\nimport time",
+        *top_level(integrations / "personaforge_delivery.py", "PILOT_LOG", "_INTENT_NOTE", "SKIP_KEYS",
+                   "_pilot_intent", "_ineligible", "_deliver", "_log_delivery", "apply_pilot_delivery"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.1.6", "PILOT_SYSTEM = ", "PROJECT_CHECKPOINTS = ", "INTENT_SCHEMA = ", "INTENT_PROMPT = ",
+        "COMPACT_DELIVERY = ", "get_ollama_url", "send_request", "resolve_api_config", "Models", "SQLAlchemyError"]}
+    return render_update(config, "personaforge_017_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -150,9 +247,21 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-017", action="store_true",
+                        help="Upgrade an installed 0.1.6 Pilot to 0.1.7 with delivery diagnostics")
+    update.add_argument("--update-to-016", action="store_true",
+                        help="Upgrade an installed 0.1.5 Pilot to 0.1.6")
+    update.add_argument("--update-to-015", action="store_true",
+                        help="Upgrade an installed 0.1.3 Pilot with approach regeneration to 0.1.5")
     args = parser.parse_args()
     if args.update_regeneration:
         output = build_regeneration_update()
+    elif args.update_to_015:
+        output = build_015_update()
+    elif args.update_to_016:
+        output = build_016_update()
+    elif args.update_to_017:
+        output = build_017_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

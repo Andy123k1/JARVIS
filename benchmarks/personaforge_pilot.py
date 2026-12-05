@@ -188,9 +188,12 @@ def main():
     bridged.reply(request, {})
     bridged.reply(request, {}, previous_reply=previous)
     initial_prompt, revised_prompt = bridged.model.prompts[start:]
-    assert "<previous_reply>" not in initial_prompt and previous not in revised_prompt
-    assert r"\u003c/previous_reply\u003e" in revised_prompt
-    assert "Use a different opening" in revised_prompt
+    # Earlier wording is reduced to its first three words, so Qwen cannot copy a whole reply.
+    assert "Earlier replies began" not in initial_prompt and previous not in revised_prompt
+    assert '"A thoughtful gesture,"' in revised_prompt and "Begin with different words" in revised_prompt
+    assert "Never mention earlier replies" in revised_prompt
+    assert "\\u003c/previous_reply\\u003e" in regeneration_guidance(("</previous_reply> sir again",))
+    assert "Earlier replies began" not in regeneration_guidance(())
     assert "Anchor the reply in a different concrete detail" in revised_prompt
     second_branch = regeneration_guidance((previous,), branch=2)
     assert "Change the angle of the response" in second_branch
@@ -249,7 +252,7 @@ def main():
     print("Stock: two calls on the urgent fixture. Bridge: one for urgency or ordinary recall, two for a nuanced turn.")
     print("Bridge: sourced facts from both peers, original user evidence, explicit quotation with duplicate removed.")
     print("Resolved complete quotations and reviewed urgent instructions bypassed model generation.")
-    print("Explicit regeneration uses prior visible wording as reference data without changing the profile.")
+    print("Explicit regeneration lists only the openings of prior replies and leaves the profile unchanged.")
     print("The Open WebUI style handoff retains the approved address while omitting sample replies.")
     print("Ordinary replies withheld both the old assistant passage and the misleading behavior note.")
     print("State: stock treated the correction as positive; bridged state used confirmed feedback once.")

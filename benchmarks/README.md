@@ -35,6 +35,31 @@ For the calendar test, the read-only trace checks the latest matching saved Pilo
 pct exec 107 -- docker exec -i open-webui python3 -B - < benchmarks/personaforge_calendar_trace.py
 ```
 
+The regeneration probe rebuilds the saved calendar regeneration prompt from the installed Pilot definitions and samples the Pilot model directly. It compares the live prompt with candidate guidance, writes nothing to Open WebUI or Honcho, and prints only flags, counts, timings and the generated test replies. Set `JARVIS_PROBE_ARMS` to choose arms and `JARVIS_OLLAMA_URL` if the address lookup fails.
+
+```bash
+pct exec 107 -- docker exec -i -e JARVIS_PROBE_SAMPLES=8 open-webui python3 -B - < benchmarks/personaforge_regeneration_probe.py
+```
+
+To install Pilot 0.1.5 on the installed 0.1.3 build with approach regeneration, generate the scoped updater and paste it in the signed-in admin console. It verifies the isolated filter, preset prompt and both earlier patches, keeps the previous source in browser storage, and restores it if the save fails. Set `restore` to `true` in the same script to roll back.
+
+```bash
+python3 -B -m benchmarks.package_personaforge_preset /tmp/unused /tmp/jarvis-015-update.js --update-to-015
+```
+
+The chain probe samples complete regeneration chains for the calendar remark using the installed Pilot definitions and compares the installed casual cue with a revised one. It is read-only and keeps lines short for the Proxmox web shell. To move an installed 0.1.5 Pilot to 0.1.6, generate the updater with `--update-to-016` and paste it in the signed-in admin console; set `restore` to `true` to return to 0.1.5.
+
+```bash
+pct exec 107 -- docker exec -i open-webui python3 -B - < benchmarks/personaforge_chain_probe.py
+python3 -B -m benchmarks.package_personaforge_preset /tmp/unused /tmp/jarvis-016-update.js --update-to-016
+```
+
+Pilot 0.1.7 logs one metadata-only line per Pilot request with the delivery path, any reason compact delivery was skipped, the intent label or classifier error, and whether regeneration guidance and Honcho evidence were present. Generate the updater with `--update-to-017`, then read the lines after a test:
+
+```bash
+pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot delivery'
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.
