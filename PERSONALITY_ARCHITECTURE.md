@@ -58,6 +58,25 @@ flowchart LR
 2. **Developing personality.** After the regeneration check, add a persistent, versioned PersonaForge state for delivery preferences such as warmth, brevity and the use of dry wit. Use approved feedback and relevant Honcho evidence with provenance. Make state inspectable and reversible, deduplicate regenerations of the same turn, and preserve approved values and permissions. The current Pilot renders a fixed profile. The offline harness exercises state updates. [Profile](identity/personaforge_profile.json) · [Offline pilot](benchmarks/personaforge_pilot.py)
 3. **Actual model training.** After validating the developing personality and memory contract, evaluate local supervised fine-tuning with QLoRA on the original trainable Qwen3 14B checkpoint. Train response behavior from approved, redacted examples. Test a versioned adapter against the base model on held-out cases for conversation, memory use, truthful tools and latency. Consider preference optimization once several appropriate replies can be judged against clear alternatives. Honcho continues to supply personal facts at runtime. [Training strategy](TRAINING_STRATEGY.md)
 
+### Acceptance criteria for developing personality
+
+The development sequence is live regeneration, then persistent PersonaForge and bidirectional Honcho, then substantive Qwen training. Review examples during the first two stages. Compare each candidate against the current JARVIS baseline with the same model, effective sampling, memory scope and tool permissions.
+
+| Layer | State and update rule |
+| --- | --- |
+| Core identity | Versioned JARVIS identity, values and stable personality. Update through explicit review. |
+| Learned behavioral preferences | Persist versions of approved preferences and corrections. Keep source IDs, review provenance and a way to inspect or roll back changes. |
+| Relationship dynamics | Automatically derive relevant familiarity, warmth, humor and other relationship cues from both Honcho peers and their directional perspectives. Prefer current, attributable evidence. Treat recurring signals as patterns only when supported by independent interactions. |
+| Temporary expression | Combine current intent, stakes, approved preferences and relevant relationship cues to shape this reply. Let transient state reset between conversations and decay or clear when context changes. |
+
+- Test Honcho's four perspectives separately. Compare each peer's own representation with `jarvis-assistant → jarvis-user` and `jarvis-user → jarvis-assistant`. Measure whether each adds accurate, relevant relationship evidence over a baseline that uses only self-representations. Attribute every signal to its observer and subject. Resolve direct corrections ahead of inferences and withhold weak or conflicting material.
+- Use bounded, automatic relationship and expression cues in ordinary conversation. Explicitly approved feedback governs persistent behavioral changes. The owner can correct a preference without having to rate subsequent replies. Retrieved dialogue can supply evidence for an approved trait and can influence the current turn.
+- Extend the Pilot's read-only bridge to ingest eligible finalized user and assistant turns into the existing two peers. Reuse owner scoping, speaker attribution and stable source IDs. Test duplicate delivery and retries. Treat regenerated alternatives as branches of the same interaction and count a single interaction for personality development. Honor forget and deletion boundaries in both directions.
+- Compare PersonaForge's native appraisal and dual-process path against a lightweight expression path on nuanced and emotionally sensitive turns. Keep appraisal internal and bounded. Verify that ordinary replies stay responsive, and test that urgent guidance and tool results keep their factual and operational priority.
+- Check that live regeneration changes the approach on open-ended replies and retains the facts in recall, exact quotes, urgent advice and tool output. Include repeated catchphrases, unsolicited advice, excessive personalization, fabricated recall, neutral ambiguity and rejected (unhelpful) humor in quality checks.
+- Restart the service and start new saved conversations. Check that approved preferences and relationship evidence still resolve correctly, that transient state clears, and that corrections and deletions invalidate dependent state. Repeat approval events and regeneration branches to check idempotence.
+- Verify a real typed and spoken interaction end to end. Include audible playback, streaming and interruption, Native tool calls, checkpoint lookup, approval and readback, and regeneration. Record live outcomes separately from simulated plumbing tests.
+
 ### Per-turn bridge contract
 
 For each eligible owner conversation:

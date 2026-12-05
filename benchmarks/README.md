@@ -21,6 +21,20 @@ The comparison tools generate Proxmox terminal pastes or run against the existin
 
 For the saved spreadsheet regeneration test, open that chat and paste the read-only audit into the signed-in admin console. It reports which Pilot revision is configured, whether the filter is active, counts of saved alternatives and distinct replies, the model columns, and saved sampling overrides. Use its output to check eligibility and sampling configuration before inspecting the effective Ollama request. It reads the chat locally and prints only those metadata fields. [Regeneration audit](personaforge_regeneration_audit.js)
 
+To try branch-specific regeneration on an installed 0.1.2 or 0.1.3 Pilot, generate the scoped browser updater. Paste its contents into the signed-in Open WebUI admin console. Set `restore` to `true` in the same script to restore the prior filter from that browser's backup.
+
+```bash
+python3 -B -m benchmarks.package_personaforge_preset /tmp/jarvis-personaforge /tmp/jarvis-regen-update.js --update-regeneration
+```
+
+Regenerate a clear joke and an open-ended request for ideas three times each. Compare the angle and the opening against earlier replies, and note any exact repeats. Repeat a factual recall turn and check that its answer remains grounded. Confirm that guided regeneration follows the user's explicit rewrite request. The updater changes the isolated Pilot filter and leaves sampler settings under Open WebUI's existing controls. [Regeneration adapter](../integrations/personaforge_webui.py)
+
+For the calendar test, the read-only trace checks the latest matching saved Pilot turn, its completed replies, and saved sources for the old stapler example. It reads configuration and saved branch metadata. Actual provider input requires a separate trace. Run from a checkout on the Proxmox host.
+
+```bash
+pct exec 107 -- docker exec -i open-webui python3 -B - < benchmarks/personaforge_calendar_trace.py
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.

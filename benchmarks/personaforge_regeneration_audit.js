@@ -20,8 +20,10 @@
   if (!turn) throw Error("Spreadsheet turn not found. Open the chat with the repeated reply.");
   const replies = (turn.childrenIds || []).map(key => messages[key]).filter(row =>
     row?.role === "assistant" && row.done === true && !row.error && row.model === id);
+  const version = fn.content.match(/^version:\s*(.+)$/m)?.[1];
   console.log("Pilot regeneration", {
-    version: fn.content.match(/^version:\s*(.+)$/m)?.[1],
+    version,
+    approachRegeneration: version === "0.1.4" || fn.content.includes("# JARVIS Pilot approach regeneration 1"),
     filterActive: !!fn.is_active && !!preset?.meta?.filterIds?.includes(filter),
     savedReplies: replies.length,
     distinctText: new Set(replies.map(row => String(row.content).trim())).size,

@@ -1,7 +1,7 @@
 """
 title: JARVIS PersonaForge Pilot
 description: Combines PersonaForge delivery, Honcho retrieval and regeneration on the isolated preset.
-version: 0.1.3
+version: 0.1.4
 """
 
 import json

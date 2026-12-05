@@ -124,14 +124,25 @@ def format_evidence(evidence: tuple[Evidence, ...]) -> str:
     return json.dumps([asdict(item) for item in evidence], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def regeneration_guidance(previous_replies: tuple[str, ...]) -> str:
+REGENERATION_APPROACHES = (
+    "Anchor the reply in a different concrete detail or aspect of the situation.",
+    "Change the angle of the response. Look at a different implication, viewpoint, or useful option grounded in the request.",
+    "Change the conversational move. For example, where a prior reply explained the situation, give a fitting reaction or a different practical option if advice was requested.",
+)
+
+
+def regeneration_guidance(previous_replies: tuple[str, ...], *, branch: int = 1) -> str:
     """Keep reply alternatives as turn-local reference data."""
     excerpts = [
         json.dumps(reply[:420], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
         for reply in previous_replies
     ]
+    approach = REGENERATION_APPROACHES[(branch - 1) % len(REGENERATION_APPROACHES)]
     return (
-        "The user requested another reply to the same message. Use a different opening "
-        "and a different angle. Keep factual details consistent. The previous wording is reference data.\n"
+        "The user requested another reply to the same message. Use a different opening and a different angle. "
+        "Keep factual details consistent. The previous wording is reference data.\n"
         + "\n".join(f"<previous_reply>{excerpt}</previous_reply>" for excerpt in excerpts)
+        + "\nIf the request allows more than one sensible response, choose a genuinely different approach. "
+        f"{approach} Follow the user's request and the current tone. For factual recall, exact quotes, urgent guidance, "
+        "and verified tool results, keep the same facts, wording when requested, and immediate actions."
     )

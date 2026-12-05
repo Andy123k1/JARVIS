@@ -69,7 +69,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated read-only Honcho and PersonaForge pilot.\n'
-        'version: 0.1.3\n"""',
+        'version: 0.1.4\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -117,10 +117,29 @@ class Filter(_Pilot012):
         "system": bundle["model"]["params"]["system"],
         "patch": "\n\n" + delivery + wrapper + "\n",
     }
+    return render_update(config, "personaforge_update.js.in")
+
+
+def build_regeneration_update():
+    bridge = ast.parse((ROOT / "integrations" / "personaforge_bridge.py").read_text(encoding="utf-8"))
+    approach = next(node for node in bridge.body if isinstance(node, ast.Assign)
+                    and any(getattr(target, "id", None) == "REGENERATION_APPROACHES" for target in node.targets))
+    guidance = next(node for node in bridge.body if isinstance(node, ast.FunctionDef)
+                    and node.name == "regeneration_guidance")
+    adapter = module_source(ROOT / "integrations" / "personaforge_webui.py")
+    patch = "\n\n".join((
+        "# JARVIS Pilot approach regeneration 1\n_PilotBeforeRegeneration = Filter",
+        ast.unparse(approach), ast.unparse(guidance), adapter,
+        "Regeneration = Filter\nFilter = _PilotBeforeRegeneration",
+    ))
+    return render_update({"patch": "\n\n" + patch + "\n"}, "personaforge_regeneration_update.js.in")
+
+
+def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
     data = ",\n".join(f'    "{line}"' for line in wrap(packed, 104))
-    template = Path(__file__).with_name("personaforge_update.js.in").read_text(encoding="utf-8")
+    template = Path(__file__).with_name(template_name).read_text(encoding="utf-8")
     return template.replace("__PAYLOAD__", data)
 
 
@@ -128,10 +147,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path, help="Local checkout of the pinned PersonaForge revision")
     parser.add_argument("output", type=Path, help="Output JSON bundle or browser updater")
-    parser.add_argument("--update-from-012", action="store_true", help="Generate the scoped browser updater to 0.1.3")
+    update = parser.add_mutually_exclusive_group()
+    update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
+    update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
     args = parser.parse_args()
-    bundle = build_bundle(args.checkout.resolve())
-    output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
+    if args.update_regeneration:
+        output = build_regeneration_update()
+    else:
+        bundle = build_bundle(args.checkout.resolve())
+        output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
     args.output.write_text(output, encoding="utf-8")
     print(args.output)
 

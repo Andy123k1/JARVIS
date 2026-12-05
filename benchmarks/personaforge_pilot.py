@@ -191,6 +191,10 @@ def main():
     assert "<previous_reply>" not in initial_prompt and previous not in revised_prompt
     assert r"\u003c/previous_reply\u003e" in revised_prompt
     assert "Use a different opening" in revised_prompt
+    assert "Anchor the reply in a different concrete detail" in revised_prompt
+    second_branch = regeneration_guidance((previous,), branch=2)
+    assert "Change the angle of the response" in second_branch
+    assert "For factual recall, exact quotes, urgent guidance" in second_branch
     assert bridged.profile.to_dict() == before
 
     bridged.reply("What exactly did you say earlier about my third screen?", memory, exact_quote=True)

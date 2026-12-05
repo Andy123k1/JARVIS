@@ -1,7 +1,7 @@
 """
 title: JARVIS PersonaForge Regeneration Context
 description: Supplies earlier visible alternatives for ordinary regeneration on the isolated PersonaForge preset.
-version: 0.1.0
+version: 0.1.1
 """
 
 import logging
@@ -33,32 +33,34 @@ async def _previous_replies(metadata, owner_id):
     if any(metadata.get(key) for key in (
         "task", "internal", "subagent", "automation_id", "assistant_message_id", "regeneration_message_id",
     )):
-        return ()
+        return (), 0
     chat_id = metadata.get("chat_id")
     parent_id = metadata.get("user_message_id")
     current_id = metadata.get("message_id")
     if not all(_is_saved_id(message_id) for message_id in (chat_id, parent_id, current_id)):
-        return ()
+        return (), 0
 
     chat = await Chats.get_chat_metadata_by_id(chat_id)
     if not chat or chat.user_id != owner_id or (chat.meta or {}).get("internal"):
-        return ()
+        return (), 0
 
     turn = await ChatMessages.get_messages_map_by_message_ids(chat_id, [parent_id, current_id])
     parent = turn.get(parent_id) or {}
     current = turn.get(current_id) or {}
     if parent.get("role") != "user" or parent.get("user_id") != owner_id:
-        return ()
+        return (), 0
     if (
         current.get("role") != "assistant" or current.get("done") is not False
         or current.get("parentId") != parent_id or current.get("model") != PILOT_MODEL
         or current.get("user_id") != owner_id
     ):
-        return ()
+        return (), 0
 
-    sibling_ids = [message_id for message_id in parent.get("childrenIds", []) if message_id != current_id][-12:]
+    children = parent.get("childrenIds") or []
+    branch = children.index(current_id) if current_id in children else len(children)
+    sibling_ids = children[max(0, branch - 12):branch]
     if not sibling_ids:
-        return ()
+        return (), 0
     siblings = await ChatMessages.get_messages_map_by_message_ids(chat_id, sibling_ids)
     column = current.get("modelIdx") or 0
     replies = []
@@ -79,7 +81,7 @@ async def _previous_replies(metadata, owner_id):
             replies.append(text)
         if len(replies) == 3:
             break
-    return tuple(replies)
+    return tuple(replies), branch
 
 
 class Filter:
@@ -88,12 +90,12 @@ class Filter:
         if not owner_id or __user__.get("role") != "admin" or __metadata__.get("model_id") != PILOT_MODEL:
             return body
         try:
-            replies = await _previous_replies(__metadata__, owner_id)
+            replies, branch = await _previous_replies(__metadata__, owner_id)
         except SQLAlchemyError:
             LOG.warning("JARVIS PersonaForge could not read the prior alternatives")
             return body
         if replies:
             body["messages"] = add_or_update_system_message(
-                regeneration_guidance(replies), body["messages"], append=True,
+                regeneration_guidance(replies, branch=branch), body["messages"], append=True,
             )
         return body

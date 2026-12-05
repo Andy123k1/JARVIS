@@ -1,0 +1,48 @@
+(async () => {
+  const restore = false;
+  const token = localStorage.getItem("token");
+  if (!token) throw Error("Open Open WebUI in your signed-in admin tab.");
+  const id = "jarvis_personaforge_pilot";
+  const modelId = "jarvis-personaforge-pilot";
+  const path = "/api/v1/functions/id/" + id;
+  const key = id + "_before_approach_regen";
+  const marker = "# JARVIS Pilot approach regeneration 1";
+  async function api(url, data) {
+    const response = await fetch(url, {
+      method: data ? "POST" : "GET",
+      headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: data ? JSON.stringify(data) : undefined
+    });
+    if (!response.ok) throw Error(url + " returned HTTP " + response.status);
+    return response.json();
+  }
+  const [pilot, models] = await Promise.all([api(path), api("/api/v1/models/all")]);
+  const attached = models.filter(row => row.meta?.filterIds?.includes(id));
+  if (pilot?.id !== id || pilot.type !== "filter" || !pilot.is_active || pilot.is_global ||
+      attached.length !== 1 || attached[0].id !== modelId || attached[0].base_model_id !== "qwen3:14b")
+    throw Error("Could not verify the isolated Pilot filter.");
+  const installed = pilot.content.includes(marker);
+  if (restore ? !installed : installed) {
+    console.log(restore ? "Prior regeneration is already in use." : "Approach-based regeneration is already installed.");
+    return;
+  }
+  const prior = restore ? localStorage.getItem(key) : pilot.content;
+  if (!prior || !/^version:[ \t]*0\.1\.[23][ \t]*\r?$/m.test(prior) ||
+      prior.includes(marker) || !prior.includes("Regeneration = Filter"))
+    throw Error("Expected the original Pilot 0.1.2 or 0.1.3 source.");
+  let content = prior;
+  if (!restore) {
+    const packed = [
+__PAYLOAD__
+    ].join("");
+    const bytes = Uint8Array.from(atob(packed), char => char.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const config = await new Response(stream).json();
+    localStorage.setItem(key, prior);
+    content = prior.trimEnd() + config.patch;
+  }
+  const saved = await api(path + "/update", {id, name: pilot.name, meta: pilot.meta, content});
+  if (!saved?.is_active || saved.content?.includes(marker) !== !restore)
+    throw Error("Update verification failed. The original source is in the browser backup.");
+  console.log(restore ? "Prior regeneration restored." : "Approach-based regeneration installed on the Pilot.");
+})().catch(error => console.error("Pilot regeneration:", error.message));
