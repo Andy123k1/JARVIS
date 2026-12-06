@@ -100,8 +100,11 @@ def load_pilot():
     sys.meta_path.insert(0, StubFinder())
     ns = {"__name__": "jarvis_pilot_probe", "__file__": "/tmp/pilot.py"}
     exec(compile(src, "pilot", "exec"), ns)
-    pilot = ns["Filter"]()
-    compact = getattr(pilot, "compact", None)
+    # Installed Pilots build it from ROLE; fresh bundles keep it on Filter.
+    if "ROLE" in ns and "compact_personality" in ns:
+        compact = ns["compact_personality"](ns["ROLE"])
+    else:
+        compact = getattr(ns["Filter"](), "compact", None)
     if not isinstance(compact, str):
         raise SystemExit("The installed Pilot has no compact personality.")
     marks = re.findall(r"^# JARVIS Pilot (\S+)", src, re.M)
