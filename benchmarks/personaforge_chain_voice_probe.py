@@ -4,8 +4,10 @@ Read-only. Loads the installed Pilot with Open WebUI imports stubbed, labels
 each turn with the installed classifier, assembles the system prompt the Pilot
 would use for that path, and samples Qwen with the conversation so far. Each
 chain is a fresh conversation that carries its own sampled replies forward.
-Arm "installed" uses the cues as installed. Arm "late" also repeats the turn's
-cue after the latest user message, where Qwen weighs it most. Flags replies
+Arm "installed" uses the cues as installed. The other arms add a note after
+the latest user message, where Qwen weighs it most: "late" repeats the turn's
+cue, "late_sir" adds the address to it, "brief" is a short in-character
+reminder. Flags replies
 without "sir" and replies that end with an offer or question. Honcho evidence
 is not included. The four messages are fictional test data.
 """
@@ -15,7 +17,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 CHAINS = int(os.environ.get("JARVIS_CHAINS", "4"))
-ARMS = os.environ.get("JARVIS_ARMS", "installed,late").split(",")
+ARMS = os.environ.get("JARVIS_ARMS", "late_sir,brief").split(",")
+BRIEF = ("Reply as JARVIS and address the user as sir where it sounds natural."
+         " Close on your last point.")
 TURNS = [
     "The printer jammed the moment I needed it. Classic.",
     "For the record, my blue binder lives on the second shelf of the workshop.",
@@ -102,9 +106,9 @@ def main():
             history = []
             for t, (text, intent) in enumerate(zip(TURNS, intents)):
                 system, cue = prompt_for(ns, params, personality, intent)
-                user = text
-                if arm == "late" and cue:
-                    user = f"{text}\n\n(Guidance for this reply: {cue})"
+                note = {"late": cue, "late_sir": f"{cue} Address the user as sir.",
+                        "brief": BRIEF}.get(arm) if cue else None
+                user = f"{text}\n\n(Guidance for this reply: {note})" if note else text
                 messages = ([{"role": "system", "content": system}] + history
                             + [{"role": "user", "content": user}])
                 reply = chat(messages, options)
