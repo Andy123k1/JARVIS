@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+import contextvars
 import json
+import re
 
 
 FACT_CATEGORIES = (
@@ -124,6 +126,33 @@ def format_evidence(evidence: tuple[Evidence, ...]) -> str:
     return json.dumps([asdict(item) for item in evidence], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
+# First sentences of earlier replies to the current turn, recorded per request so the
+# delivery step can use them once it knows the intent. Reset at the start of each request.
+_EARLIER_IDEAS = contextvars.ContextVar("jarvis_pilot_earlier_ideas", default=())
+
+
+def reset_earlier_ideas():
+    _EARLIER_IDEAS.set(())
+
+
+def earlier_ideas() -> tuple[str, ...]:
+    return _EARLIER_IDEAS.get()
+
+
+def _first_sentence(text: str) -> str:
+    return re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0][:160]
+
+
+def ideas_regeneration_note(points: tuple[str, ...]) -> str:
+    """Live probe: idea-request chains repeating an idea fell from 3/4 to 0/4, with no copies."""
+    items = ", ".join(
+        json.dumps(point, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+        for point in points
+    )
+    return (f"These ideas were already suggested for this request: {items}. "
+            "Suggest a clearly different idea; do not repeat or reword them.")
+
+
 REGENERATION_APPROACHES = (
     "Anchor the reply in a different concrete detail or aspect of the situation.",
     "Change the angle of the response. Look at a different implication, viewpoint, or useful option grounded in the request.",
@@ -138,6 +167,8 @@ def regeneration_guidance(previous_replies: tuple[str, ...], *, branch: int = 1)
     narrated the request ("Here's a different take"). Only the first three words of each
     earlier reply are passed, so the model can avoid the same opening.
     """
+    _EARLIER_IDEAS.set(tuple(dict.fromkeys(
+        point for point in (_first_sentence(reply) for reply in previous_replies) if point)))
     openings = []
     for reply in previous_replies:
         words = " ".join(reply.split()[:3])

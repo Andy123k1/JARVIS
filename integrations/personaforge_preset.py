@@ -9,7 +9,7 @@ import json
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.honcho_memory import Filter as HonchoMemory
-from integrations.personaforge_bridge import format_evidence, select_evidence
+from integrations.personaforge_bridge import format_evidence, reset_earlier_ideas, select_evidence
 from integrations.personaforge_delivery import apply_pilot_delivery, compact_personality
 from integrations.personaforge_runtime import PROFILE, load_personality
 from integrations.personaforge_webui import PILOT_MODEL, Filter as Regeneration
@@ -24,6 +24,7 @@ def own_system_prompt(body, metadata, model):
     """
     if metadata.get("model_id") != PILOT_MODEL or (model or {}).get("id") != PILOT_MODEL:
         return body
+    reset_earlier_ideas()
     messages = body.get("messages")
     if isinstance(messages, list):
         body["messages"] = [message for message in messages

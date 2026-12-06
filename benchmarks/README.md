@@ -60,7 +60,7 @@ Pilot 0.1.7 logs one metadata-only line per Pilot request with the delivery path
 pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot delivery'
 ```
 
-The diversity probe loads the installed Pilot with Open WebUI imports stubbed, rebuilds its real prompt paths and compares sampling or prompt arms across fictional prompt families in fresh chats, with a fictional recall check. Pilot 0.1.8 adds the measured closing rule to ordinary replies; generate it with `--update-to-018`.
+The diversity probe loads the installed Pilot with Open WebUI imports stubbed, rebuilds its real prompt paths and compares sampling or prompt arms across fictional prompt families in fresh chats, with a fictional recall check. Pilot 0.1.8 adds the measured closing rule to ordinary replies; generate it with `--update-to-018`. Pilot 0.1.9 adds an `ideas` intent and, for regenerations of idea requests only, lists earlier ideas as already suggested; generate it with `--update-to-019`.
 
 ```bash
 pct exec 107 -- docker exec -i -e JARVIS_SAMPLES=5 -e VERBOSE=1 open-webui python3 -B - < benchmarks/personaforge_diversity_probe.py

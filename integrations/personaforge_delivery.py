@@ -14,6 +14,8 @@ from open_webui.models.models import Models
 from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_config, send_request, strip_provider_model_prefix
 from open_webui.utils.misc import add_or_update_system_message
 
+from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
+
 
 PILOT_LOG = logging.getLogger("jarvis_pilot")
 _INTENT_NOTE = contextvars.ContextVar("jarvis_pilot_intent_note", default=None)
@@ -39,12 +41,13 @@ INTENT_PROMPT = (
     "Classify the latest user message. Return one intent only. "
     "urgent: an immediate hazard that needs action now. "
     "recall: the user asks what they previously said, liked, or discussed. "
-    "help: the user asks a question or wants advice or action, even if worded playfully. "
+    "ideas: the user asks for suggestions, ideas or recommendations where many different answers would be acceptable. "
+    "help: the user asks a question with a specific answer, or wants advice or action, even if worded playfully. "
     "casual: a low-stakes remark or playful observation with no task or request. "
     "A mundane action described with a mildly absurd purpose can be casual even without an explicit joke. "
     "Use other if the purpose is unclear. Judge the actual request and urgency from the message."
 )
-INTENTS = ("casual", "help", "urgent", "recall", "other")
+INTENTS = ("casual", "help", "ideas", "urgent", "recall", "other")
 INTENT_SCHEMA = {
     "type": "object", "properties": {"intent": {"type": "string", "enum": list(INTENTS)}},
     "required": ["intent"], "additionalProperties": False,
@@ -147,7 +150,10 @@ async def _deliver(body, metadata, model, request, personality, compact):
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
-    body["messages"] = add_or_update_system_message(f"{PROJECT_CHECKPOINTS}\n{ORDINARY_CLOSING}", messages)
+    guidance = f"{PROJECT_CHECKPOINTS}\n{ORDINARY_CLOSING}"
+    if reasons == ["intent=ideas"] and (points := earlier_ideas()):
+        guidance += "\n" + ideas_regeneration_note(points)
+    body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
 
@@ -159,7 +165,8 @@ def _log_delivery(body, metadata, path, reasons, started):
     PILOT_LOG.warning("JARVIS Pilot delivery %s", json.dumps({
         "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
         "intent_ms": note.get("intent_ms"), "regeneration_guidance": "The user asked for a new reply" in system,
-        "honcho_evidence": "<honcho_evidence>" in system, "system_messages": sum(
+        "honcho_evidence": "<honcho_evidence>" in system,
+        "ideas_regeneration": "These ideas were already suggested" in system, "system_messages": sum(
             1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
         "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),
     }))
