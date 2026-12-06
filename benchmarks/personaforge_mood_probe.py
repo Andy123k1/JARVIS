@@ -14,10 +14,15 @@ DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 MOODS = ["neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low"]
 MOOD_PROMPT = (
-    " Also read the user's mood from the latest message, using the recent"
+    " Choose the intent from the latest user message alone; the recent"
+    " conversation is context for mood only. Time pressure by itself is a"
+    " stressed mood, not urgent. "
+    "Also read the user's mood from the latest message, using the recent"
     " conversation for context: its wording, length, punctuation and how it"
     " answers JARVIS's last reply. Judge the tone, not the topic: a joke about"
-    " a broken printer is playful, not frustrated. "
+    " a broken printer is playful, not frustrated. A short reply that brushes"
+    " past JARVIS's humour or a long answer, such as 'sure.' or 'ok then', is"
+    " curt. "
     "neutral: plain, no clear emotional tone. "
     "upbeat: pleased, excited or positive. "
     "playful: joking, teasing or inviting banter. "
@@ -70,8 +75,33 @@ CASES = [
      {"neutral", "upbeat"}, {"open", "neutral"}, False),
     ([], "Thanks.", {"neutral"}, None, False),
     ([], "Today was something.", set(MOODS), None, True),
-    ([], "Morning.", {"neutral", "curt", "low"}, None, True),
+    ([], "Morning.", {"neutral", "curt", "low"}, None, False),
+    # Held out: wording not used in the prompt.
+    ([("user", "What should I call the backup script?"),
+      ("assistant", "'Lazarus', sir. It does have a habit of bringing things back.")],
+     "whatever works.", {"curt"}, {"closed", "neutral"}, False),
+    ([("user", "Explain VLANs."),
+      ("assistant", "A VLAN splits one physical network into separate logical"
+                    " networks, sir, each with its own broadcast domain, so"
+                    " devices on different VLANs need a router to talk.")],
+     "got it", {"neutral", "curt"}, {"closed", "neutral"}, False),
+    ([], "Boss wants the report in an hour and the export keeps failing."
+         " How do I fix a CSV encoding error?", {"stressed", "frustrated"},
+     {"closed", "neutral"}, False),
+    ([], "Not my best week, honestly.", {"low"}, None, False),
+    ([("user", "My robot vacuum got stuck on a sock again."),
+      ("assistant", "It appears the sock has tenure, sir.")],
+     "lmao tenure. it's basically the landlord now", {"playful"}, {"open"},
+     False),
+    ([], "Can you stop with the jokes and just help me fix this?", {"curt",
+     "frustrated"}, {"closed"}, False),
 ]
+EXPECTED_INTENT = {
+    "Need this fixed in 10 minutes before a call. How do I restart Docker?":
+        {"help"},
+    "Boss wants the report in an hour and the export keeps failing."
+    " How do I fix a CSV encoding error?": {"help"},
+}
 
 
 class StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -139,7 +169,7 @@ def main():
     prompt = ns["INTENT_PROMPT"] + MOOD_PROMPT
     print("Pilot", json.dumps({"patch": version, "cases": len(CASES)}))
     mood_ok = open_ok = intent_same = 0
-    confident_wrong, old_ms, new_ms = [], [], []
+    confident_wrong, wrong_intent, old_ms, new_ms = [], [], [], []
     for context, message, moods, openness, not_high in CASES:
         old, ms = classify(ns["INTENT_PROMPT"], ns["INTENT_SCHEMA"], message)
         old_ms.append(ms)
@@ -151,6 +181,9 @@ def main():
         mood_ok += good_mood
         open_ok += good_open
         intent_same += new["intent"] == old.get("intent")
+        wanted = EXPECTED_INTENT.get(message)
+        if wanted and new["intent"] not in wanted:
+            wrong_intent.append([message[:40], new["intent"]])
         if not good_mood and new["confidence"] == "high":
             confident_wrong.append([message[:40], new["mood"]])
         flags = ("ok" if good_mood else "MOOD") + ("" if good_open else ",OPEN")
@@ -161,6 +194,7 @@ def main():
         "openness_correct": f"{open_ok}/{len(CASES)}",
         "confident_mistakes": confident_wrong,
         "intent_unchanged": f"{intent_same}/{len(CASES)}",
+        "wrong_intent": wrong_intent,
         "installed_ms_avg": round(sum(old_ms) / len(old_ms)),
         "candidate_ms_avg": round(sum(new_ms) / len(new_ms))}))
 
