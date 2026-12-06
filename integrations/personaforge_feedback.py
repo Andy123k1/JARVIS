@@ -1,0 +1,191 @@
+"""Turn the owner's in-chat corrections into standing-rule proposals, and act only on a clear yes.
+
+Each step was measured on fictional messages before use: the mood call's feedback label (13 of 14),
+rule drafting without invented scope, a pairwise clash check (8 of 8) and the reading of the owner's
+answer (8 of 8). Matching a removal request to a rule uses the rule's own words. One proposal waits
+per chat for 15 minutes; an unclear answer lets it lapse. Nothing is saved, replaced or removed
+without the owner's approval, and JARVIS confirms a change only after storage reports success.
+"""
+
+import asyncio
+import json
+import re
+import time
+
+from open_webui.models.config import Config
+from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_config, send_request, strip_provider_model_prefix
+
+from integrations.personaforge_preferences import _RULE_ACCESS, _RULE_ITEMS, delete_rule, save_rule, set_rules
+
+
+PROPOSAL_TTL = 15 * 60
+MAX_AMENDS = 2
+FEEDBACK_NOTE_PREFIX = "(Rule note: "
+_PROPOSALS = {}
+DRAFT_PROMPT = (
+    "Write the user's feedback about JARVIS as one standing rule for JARVIS, in"
+    " the imperative, under 15 words. Refer to the user as 'the user'. Keep only"
+    " what the user said: add no conditions, reasons or alternatives they did"
+    " not mention.")
+DRAFT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["rule"],
+                "properties": {"rule": {"type": "string"}}}
+CLASH_PROMPT = (
+    "Two rules for an assistant are shown. Answer whether both can be followed"
+    " in the same reply. clash: following the new rule means breaking the"
+    " existing one. compatible: both can be followed together, even if they"
+    " are about related things.")
+CLASH_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict"],
+                "properties": {"verdict": {"type": "string", "enum": ["clash", "compatible"]}}}
+APPROVAL_PROMPT = (
+    "JARVIS asked whether to keep a proposed standing rule. Classify the"
+    " user's reply. approve: a clear yes. decline: a clear no. amend: they want"
+    " different wording or scope. unclear: anything else, including a change"
+    " of subject.")
+APPROVAL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["answer"],
+                   "properties": {"answer": {"type": "string",
+                                             "enum": ["approve", "decline", "amend", "unclear"]}}}
+REMOVAL = re.compile(r"\b(forget|drop|remove|delete|scrap|get rid of|no longer)\b.*\brules?\b|\brules? about\b", re.I)
+STOP = frozenset("""the and for with about rule rules user users jarvis reply replies each once not don dont
+you your that this then when from more any all are was were have has can will would should just again
+also only very really please thanks""".split())
+PROPOSE = {
+    "add": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly, in"
+            " your own words, whether to keep it as a standing rule, quoting it exactly: '{rule}'."),
+    "replace": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly"
+                " whether to replace the standing rule '{old}' with '{rule}', quoting both exactly."),
+    "remove": ("The user wants a standing rule dropped. Ask briefly whether to remove '{old}', quoting it exactly."
+               " It is not removed yet."),
+}
+DONE = {
+    "add": "The standing rule '{rule}' was saved.",
+    "replace": "The standing rule '{old}' was replaced with '{rule}'.",
+    "remove": "The standing rule '{old}' was removed.",
+}
+# The answer is read against the question as the probe framed it, whatever wording JARVIS used.
+QUESTION = {
+    "add": "Shall I keep this as a standing rule: '{rule}'?",
+    "replace": "Shall I replace the standing rule '{old}' with '{rule}'?",
+    "remove": "Shall I remove the standing rule '{old}'?",
+}
+CONFIRM = " Confirm this in one short sentence and do not ask about it again."
+FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
+DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it briefly without asking again."
+
+
+def _stems(text):
+    return {word[:5] for word in re.findall(r"[a-z]{3,}", text.lower()) if word not in STOP}
+
+
+async def _ask(request, system, schema, text, predict):
+    async with asyncio.timeout(2.5):
+        url, index = await get_ollama_url(request, "qwen3:14b")
+        configs = await Config.get("ollama.api_configs", {})
+        config = resolve_api_config(configs, index, url)
+        response = await send_request(
+            f"{url}/api/chat", key=get_api_key(index, url, configs), api_config=config, request=request,
+            payload=json.dumps({
+                "model": strip_provider_model_prefix("qwen3:14b", config.get("prefix_id")),
+                "think": False, "stream": False, "format": schema,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
+                "options": {"num_ctx": 12228, "temperature": 0, "num_predict": predict, "seed": 17},
+            }),
+        )
+        return json.loads(response["message"]["content"])
+
+
+async def _draft(request, text):
+    rule = " ".join(str((await _ask(request, DRAFT_PROMPT, DRAFT_SCHEMA, text, 48)).get("rule") or "").split())
+    return rule[:200] if 3 <= len(rule) else None
+
+
+async def _proposal(request, latest, context):
+    """Build add, replace or remove for a correction, or None when no rule can be drafted."""
+    rules = _RULE_ITEMS.get()
+    if REMOVAL.search(latest):
+        wanted = _stems(latest)
+        scored = sorted(((len(wanted & _stems(text)), rule_id, text) for rule_id, text in rules), reverse=True)
+        if scored and scored[0][0] >= 1:
+            return {"kind": "remove", "rule": "", "target": scored[0][1], "old": scored[0][2]}
+    rule = await _draft(request, context)
+    if not rule:
+        return None
+    related = [(rule_id, text) for rule_id, text in rules if _stems(text) & _stems(rule)][:3]
+    verdicts = await asyncio.gather(*(
+        _ask(request, CLASH_PROMPT, CLASH_SCHEMA, f"Existing rule: {text}\nNew rule: {rule}", 16) for _, text in related))
+    for (rule_id, text), verdict in zip(related, verdicts):
+        if verdict.get("verdict") == "clash":
+            return {"kind": "replace", "rule": rule, "target": rule_id, "old": text}
+    return {"kind": "add", "rule": rule, "target": None, "old": ""}
+
+
+async def _apply(proposal):
+    if proposal["kind"] in ("add", "replace"):
+        new_id = await save_rule(proposal["rule"])
+        items = [item for item in _RULE_ITEMS.get() if item[0] != proposal["target"]] + [(new_id, proposal["rule"])]
+    else:
+        items = [item for item in _RULE_ITEMS.get() if item[0] != proposal["target"]]
+    if proposal["target"]:
+        await delete_rule(proposal["target"])  # A replacement is saved first, so a failed delete loses nothing.
+    set_rules(items)  # This reply already follows the change.
+
+
+async def feedback_cue(request, reading, chat_id, latest, context, regenerating):
+    """Return (cue or None, log summary) for this turn's rule proposal flow."""
+    cue, summary = await _feedback_cue(request, reading, chat_id, latest, context, regenerating)
+    if summary is not None:
+        summary["ms"] = round((time.monotonic() - summary.pop("_started")) * 1000)
+    return cue, summary
+
+
+async def _feedback_cue(request, reading, chat_id, latest, context, regenerating):
+    if regenerating or not chat_id or not _RULE_ACCESS.get() or not isinstance(latest, str):
+        return None, None
+    now = started = time.monotonic()
+    for key in [key for key, value in _PROPOSALS.items() if now - value["at"] > PROPOSAL_TTL]:
+        _PROPOSALS.pop(key, None)
+    summary = {"_started": started}
+    pending = _PROPOSALS.get(chat_id)
+    try:
+        if pending:
+            asked = QUESTION[pending["kind"]].format(**pending)
+            framed = f"Recent conversation:\nJARVIS: {asked}\n\nLatest user message:\n{latest}"
+            answer = (await _ask(request, APPROVAL_PROMPT, APPROVAL_SCHEMA, framed, 16)).get("answer")
+            summary.update(stage=answer, kind=pending["kind"])
+            if answer == "approve":
+                _PROPOSALS.pop(chat_id, None)
+                try:
+                    await _apply(pending)
+                except Exception as error:  # Storage failure: say so, never claim the change.
+                    summary.update(saved=False, error=f"{type(error).__name__}: {str(error)[:120]}")
+                    return FAILED, summary
+                summary["saved"] = True
+                return DONE[pending["kind"]].format(**pending) + CONFIRM, summary
+            if answer == "decline":
+                _PROPOSALS.pop(chat_id, None)
+                return DECLINED, summary
+            if answer == "amend" and pending["rounds"] < MAX_AMENDS and pending["kind"] != "remove":
+                rule = await _draft(request, f"Original feedback: {pending['feedback']}\nChange requested: {latest}")
+                if rule:
+                    pending.update(rule=rule, rounds=pending["rounds"] + 1, at=now)
+                    return PROPOSE[pending["kind"]].format(**pending), summary
+            _PROPOSALS.pop(chat_id, None)  # Unclear or exhausted: the proposal lapses quietly.
+        if not reading or reading.get("feedback") != "correction":
+            return None, summary if len(summary) > 1 else None
+        proposal = await _proposal(request, latest, context)
+        if not proposal:
+            return None, summary if len(summary) > 1 else None
+        proposal.update(feedback=latest, rounds=0, at=now)
+        _PROPOSALS[chat_id] = proposal
+        summary.update(stage="proposed", kind=proposal["kind"])
+        return PROPOSE[proposal["kind"]].format(**proposal), summary
+    except Exception as error:  # A failed step never blocks the reply.
+        summary["error"] = f"{type(error).__name__}: {str(error)[:120]}"
+        return None, summary
+
+
+def add_feedback_note(message, cue):
+    content = message.get("content")
+    if not cue or message.get("role") != "user" or not isinstance(content, str) or FEEDBACK_NOTE_PREFIX in content:
+        return False
+    message["content"] = f"{content}\n\n{FEEDBACK_NOTE_PREFIX}{cue})"
+    return True

@@ -34,6 +34,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_ingest",
     "integrations.personaforge_expression",
     "integrations.personaforge_preferences",
+    "integrations.personaforge_feedback",
 }
 
 
@@ -69,13 +70,14 @@ def build_bundle(checkout):
         ("JARVIS style rendering", integrations / "personaforge_runtime.py", ""),
         ("JARVIS mood and expression", integrations / "personaforge_expression.py", ""),
         ("JARVIS standing rules", integrations / "personaforge_preferences.py", ""),
+        ("JARVIS rule proposals", integrations / "personaforge_feedback.py", ""),
         ("JARVIS turn-specific delivery", integrations / "personaforge_delivery.py", ""),
         ("JARVIS memory gate", integrations / "personaforge_ingest.py", ""),
         ("JARVIS pilot filter", integrations / "personaforge_preset.py", "PersonaForgePilot = Filter"),
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.3.4\n"""',
+        'version: 0.4.0\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -468,6 +470,26 @@ def build_034_update():
     return render_update(config, "personaforge_034_update.js.in")
 
 
+def build_040_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.4.0\nimport asyncio\nimport contextvars\nimport hmac\nimport json\nimport re\nimport time",
+        *top_level(integrations / "personaforge_expression.py", "FEEDBACK_RULES", "FEEDBACK", "MOOD_PROMPT",
+                   "MOOD_SCHEMA", "_pilot_mood"),
+        module_source(integrations / "personaforge_preferences.py"),
+        module_source(integrations / "personaforge_feedback.py"),
+        *top_level(integrations / "personaforge_delivery.py", "_deliver", "_log_delivery"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.3.4", "async def _deliver(", "def _log_delivery(", "async def _pilot_mood(",
+        "MOOD_RULES = ", "async def load_pilot_rules(", "def recent_context(", "def expression_for(",
+        "GUARDED_CASUAL", "class Filter("]}
+    return render_update(config, "personaforge_040_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -483,6 +505,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-040", action="store_true",
+                        help="Upgrade an installed 0.3.4 Pilot to 0.4.0 with in-chat standing-rule proposals")
     update.add_argument("--update-to-034", action="store_true",
                         help="Upgrade an installed 0.3.3 Pilot to 0.3.4 with rules-note diagnostics")
     update.add_argument("--update-to-033", action="store_true",
@@ -542,6 +566,8 @@ def main():
         output = build_033_update()
     elif args.update_to_034:
         output = build_034_update()
+    elif args.update_to_040:
+        output = build_040_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

@@ -16,6 +16,7 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
+from integrations.personaforge_feedback import FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -212,7 +213,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
 
     reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
-    mood_cue = expression = None
+    mood_cue = expression = rule_cue = None
     if not reasons:
         first, last = messages[0], messages[-1]
         # The mood call runs beside the intent call; its own diagnostics come back with the reading.
@@ -228,6 +229,11 @@ async def _deliver(body, metadata, model, request, personality, compact):
             note = {}
             _INTENT_NOTE.set(note)
         note.update(mood_notes, reading=reading, expression=expression)
+        if intent != "urgent":
+            # Runs before the rules are rendered, so an approved change already shapes this reply.
+            rule_cue, note["proposal"] = await feedback_cue(
+                request, reading, metadata.get("chat_id"), last["content"],
+                recent_context(messages) or last["content"], regenerating)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             cue = COMPACT_DELIVERY[intent]
@@ -235,9 +241,11 @@ async def _deliver(body, metadata, model, request, personality, compact):
                 cue = GUARDED_CASUAL
             rules = rules_text()
             first["content"] = first["content"].replace(
-                personality, f"{compact}\n\n{cue}" + (f"\n{rules}" if rules else ""), 1)
+                personality, f"{compact}\n\n{cue}" + (f"\n{rules}" if rules else "")
+                + (f"\n{rule_cue}" if rule_cue else ""), 1)
             add_late_note(last, intent, mood_cue, cue)
             add_rules_note(last)
+            add_feedback_note(last, rule_cue)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
@@ -252,6 +260,9 @@ async def _deliver(body, metadata, model, request, personality, compact):
         guidance += "\n" + rules
         if messages:
             add_rules_note(messages[-1])
+    if rule_cue and messages:
+        guidance += "\n" + rule_cue
+        add_feedback_note(messages[-1], rule_cue)
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
@@ -272,6 +283,8 @@ def _log_delivery(body, metadata, path, reasons, started):
         "mood_error": note.get("mood_error"), "expression": note.get("expression"),
         "rules": len(_RULES.get()), "rules_error": _RULE_CACHE.get("error"),
         "rules_note": bool(messages) and RULES_NOTE_PREFIX in str(messages[-1].get("content") or ""),
+        "feedback": (note.get("reading") or {}).get("feedback"), "proposal": note.get("proposal"),
+        "rule_note": bool(messages) and FEEDBACK_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "last_role": messages[-1].get("role") if messages and isinstance(messages[-1], dict) else None,
         "message_count": len(messages),
         "system_messages": sum(

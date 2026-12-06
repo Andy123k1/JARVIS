@@ -32,13 +32,23 @@ MOOD_RULES = (
     " only the answer, otherwise neutral. "
     "confidence: high only when the cues are clear; low when the message could"
     " reasonably be read several ways.")
-MOOD_PROMPT = "Return the user's mood, openness and confidence. " + MOOD_RULES
+# Measured on fictional messages: 13 of 14 feedback labels right, with task requests left alone.
+FEEDBACK_RULES = (
+    " feedback: correction when the latest message tells JARVIS to change how"
+    " it behaves, what to stop or what it need not do, or criticises how it"
+    " replied (tone, length, humour, form of address, explanations, habits);"
+    " praise when it says JARVIS's way of replying was good; otherwise none."
+    " Requests about tasks, devices, reminders or the user's own life are none,"
+    " and so is a question asking JARVIS to explain what it said.")
+FEEDBACK = ("none", "correction", "praise")
+MOOD_PROMPT = "Return the user's mood, openness and confidence. " + MOOD_RULES + FEEDBACK_RULES
 MOOD_SCHEMA = {
-    "type": "object", "additionalProperties": False, "required": ["mood", "openness", "confidence"],
+    "type": "object", "additionalProperties": False, "required": ["mood", "openness", "confidence", "feedback"],
     "properties": {
         "mood": {"type": "string", "enum": list(MOODS)},
         "openness": {"type": "string", "enum": ["closed", "neutral", "open"]},
         "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+        "feedback": {"type": "string", "enum": list(FEEDBACK)},
     },
 }
 MOOD_CUES = {
@@ -105,10 +115,12 @@ async def _pilot_mood(request, text):
                     "model": strip_provider_model_prefix("qwen3:14b", config.get("prefix_id")),
                     "think": False, "stream": False, "format": MOOD_SCHEMA,
                     "messages": [{"role": "system", "content": MOOD_PROMPT}, {"role": "user", "content": text}],
-                    "options": {"num_ctx": 12228, "temperature": 0, "num_predict": 48, "seed": 17},
+                    "options": {"num_ctx": 12228, "temperature": 0, "num_predict": 64, "seed": 17},
                 }),
             )
             reading = json.loads(response["message"]["content"])
+            if reading.get("feedback") not in FEEDBACK:
+                reading["feedback"] = "none"
             if (reading.get("mood") not in MOODS or reading.get("openness") not in ("closed", "neutral", "open")
                     or reading.get("confidence") not in ("low", "medium", "high")):
                 raise ValueError("reading outside the schema")
