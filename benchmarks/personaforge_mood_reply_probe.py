@@ -7,13 +7,15 @@ added where 0.3.0 would add it. Set JARVIS_ONLY=mood to skip the installed arm a
 JARVIS_SCENARIOS to a comma list of names. Flags replies without "sir", replies that
 end with an offer or question, and check-in questions. Read the replies for
 tone: curt and frustrated turns should lose the jokes, playful turns should
-gain wit, a possible hard day should be gentle. Nothing is written.
+gain wit, a possible hard day should be gentle. Set JARVIS_MODEL to try
+another Ollama model. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "3"))
 CUES = {
     "curt": "The user is being brief. Match it: answer cordially and concisely,"
@@ -100,7 +102,7 @@ def load_pilot():
 
 
 def chat(messages, options):
-    body = {"model": "qwen3:14b", "think": False, "stream": False,
+    body = {"model": MODEL, "think": False, "stream": False,
             "options": options, "messages": messages}
     req = Request(URL + "/api/chat", json.dumps(body).encode(),
                   {"Content-Type": "application/json"})

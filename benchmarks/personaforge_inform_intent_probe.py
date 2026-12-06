@@ -7,12 +7,14 @@ samples compact replies to two facts, a thank-you and a goodbye with the
 installed cue, the candidate cue and a revised cue, and counts replies that
 end with an offer or question and distinct wordings per message. Set
 JARVIS_SKIP_LABELS=1 to skip part 1.
+Set JARVIS_MODEL to try another Ollama model.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "4"))
 CANDIDATE_PROMPT = (
     "Classify the latest user message. Return one intent only. "
@@ -124,7 +126,7 @@ def load_pilot():
 
 
 def chat(system, user, options, fmt=None):
-    body = {"model": "qwen3:14b", "think": False, "stream": False,
+    body = {"model": MODEL, "think": False, "stream": False,
             "options": options, "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user}]}

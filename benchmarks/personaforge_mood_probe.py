@@ -7,7 +7,8 @@ Reports mood and openness accuracy, confident mistakes, intent agreement
 with the installed classifier and latency for both. With JARVIS_MOOD_MODE
 set to separate (the default), mood comes from its own call that runs
 alongside the unchanged installed intent call, and the wall time of the
-pair is reported; set it to combined to test one call. Nothing is written.
+pair is reported; set it to combined to test one call. Set JARVIS_MODEL to
+try another Ollama model. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
 import types
@@ -16,6 +17,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 MODE = os.environ.get("JARVIS_MOOD_MODE", "separate")
 SEPARATE_PROMPT = "Return the user's mood, openness and confidence. "
 MOODS = ["neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low"]
@@ -140,7 +142,7 @@ def load_pilot():
 
 
 def classify(system, schema, user):
-    body = {"model": "qwen3:14b", "think": False, "stream": False,
+    body = {"model": MODEL, "think": False, "stream": False,
             "format": schema, "options": {"num_ctx": 12228, "temperature": 0,
                                           "num_predict": 64, "seed": 17},
             "messages": [{"role": "system", "content": system},

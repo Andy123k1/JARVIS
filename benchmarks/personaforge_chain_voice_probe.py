@@ -10,12 +10,14 @@ cue, "late_sir" adds the address to it, "brief" is a short in-character
 reminder. Flags replies
 without "sir" and replies that end with an offer or question. Honcho evidence
 is not included. The four messages are fictional test data.
+Set JARVIS_MODEL to try another Ollama model.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 CHAINS = int(os.environ.get("JARVIS_CHAINS", "4"))
 ARMS = os.environ.get("JARVIS_ARMS", "late_sir,brief").split(",")
 BRIEF = ("Reply as JARVIS and address the user as sir where it sounds natural."
@@ -64,7 +66,7 @@ def load_pilot():
 
 
 def chat(messages, options, fmt=None):
-    body = {"model": "qwen3:14b", "think": False, "stream": False,
+    body = {"model": MODEL, "think": False, "stream": False,
             "options": options, "messages": messages}
     if fmt:
         body["format"] = fmt
