@@ -29,6 +29,7 @@ from integrations.personaforge_webui import PILOT_MODEL
 
 GATE_LOG = logging.getLogger("jarvis_pilot_gate")
 HISTORY_INTENTS = frozenset({"casual", "recall"})
+INTENT_KEY = "jarvis_intent"
 TOOL_ITEMS = frozenset({"function_call", "function_call_output", "tool_call", "tool_result"})
 _PENDING = set()
 HONCHO_HELPERS = ("PEERS", "HonchoError", "_call", "_record", "_scope", "_text", "_uuid")
@@ -70,6 +71,34 @@ def admission(intent, reply):
         return "history", intent
     return "observe", intent
 
+
+def is_recall_turn(message):
+    """A stored question about earlier conversations, or the answer to one, carries no new fact."""
+    metadata = message.get("metadata") if isinstance(message, dict) else None
+    return isinstance(metadata, dict) and metadata.get(INTENT_KEY) == "recall"
+
+
+def skip_recall_turns(history):
+    """Wrap Honcho's _history so search results from earlier recall turns are not evidence."""
+    if getattr(history, "skips_recall_turns", False):
+        return history
+
+    def filtered(result, *args, **kwargs):
+        if isinstance(result, list):
+            result = [message for message in result if not is_recall_turn(message)]
+        return history(result, *args, **kwargs)
+
+    filtered.skips_recall_turns = True
+    return filtered
+
+
+def install_recall_filter(recall_context):
+    """Apply skip_recall_turns where the installed Honcho recall looks up _history. Returns success."""
+    namespace = getattr(recall_context, "__globals__", None)
+    if not isinstance(namespace, dict) or not callable(namespace.get("_history")):
+        return False
+    namespace["_history"] = skip_recall_turns(namespace["_history"])
+    return True
 
 def _timestamp(record):
     value = record.get("timestamp")
@@ -134,6 +163,8 @@ async def ingest_finalized(user, metadata, model, classify, *, learn_from_assist
     learn = [decision == "observe", decision == "observe" and learn_from_assistant]
     for record, enabled in zip(records, learn):
         record["configuration"] = {"reasoning": {"enabled": enabled}}
+        # Honcho returns message metadata with search results, so recall can skip earlier recall turns.
+        record.setdefault("metadata", {}).update({INTENT_KEY: intent or "unclassified", "jarvis_admission": reason})
     try:
         await asyncio.to_thread(_call, token, "/sessions", {
             "id": session, "peers": {peer: {"observe_me": True, "observe_others": True} for peer in PEERS.values()},

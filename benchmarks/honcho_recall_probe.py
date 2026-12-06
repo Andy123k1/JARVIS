@@ -4,9 +4,11 @@ Read-only. Runs the two Honcho reads the Pilot's recall uses for one question
 (message search and the user peer's conclusion query), first with the
 filter's 1.5 s timeout and then with a long timeout, and reports timings,
 matching sources, sessions and whether each is excluded as forgotten. Also
-reports the deriver queue and the fields and metadata Honcho returns
-with each message. Set JARVIS_QUERY to test another question. Prints
-up to 120 characters of each match; use it with fictional test data.
+reports the deriver queue and the fields and metadata Honcho returns with
+each message. Set JARVIS_QUERY to test another question. Set JARVIS_WAIT_FOR
+to a phrase from a message just sent to poll search every 10 s for up to
+10 minutes and report how long it took to become searchable. Prints up to
+120 characters of each match; use it with fictional test data.
 """
 import json, os, re, time
 from http.client import HTTPConnection
@@ -94,4 +96,24 @@ def main():
         show_conclusions(rows)
 
 
-main()
+def wait_for(phrase):
+    started = time.monotonic()
+    while time.monotonic() - started < 600:
+        rows, outcome, ms = call("POST", "/search", {"query": phrase, "limit": 8}, 10)
+        hit = next((row for row in rows or [] if isinstance(row, dict) and
+                    phrase.casefold() in (row.get("content") or "").casefold()), None)
+        waited = round(time.monotonic() - started)
+        if hit:
+            print("Searchable", json.dumps({"after_s": waited, "search_ms": ms,
+                                            "session": hit.get("session_id"),
+                                            "message_time": hit.get("created_at")}))
+            return
+        print("Waiting", json.dumps({"after_s": waited, "outcome": outcome}), flush=True)
+        time.sleep(10)
+    print("Not searchable after 600 s")
+
+
+if os.environ.get("JARVIS_WAIT_FOR"):
+    wait_for(os.environ["JARVIS_WAIT_FOR"])
+else:
+    main()

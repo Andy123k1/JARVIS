@@ -101,6 +101,10 @@ def _history(result, terms, session, forgotten):
         if (not isinstance(message, dict) or message.get("session_id") in (session, f"{session}-history")
                 or message.get("session_id") in forgotten):
             continue
+        # The Pilot's memory gate tags earlier questions about past conversations and their answers.
+        tags = message.get("metadata")
+        if isinstance(tags, dict) and tags.get("jarvis_intent") == "recall":
+            continue
         content = message.get("content")
         if not isinstance(content, str) or not terms.intersection(_terms(content)):
             continue

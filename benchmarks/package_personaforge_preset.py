@@ -71,7 +71,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.2.2\n"""',
+        'version: 0.2.3\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -346,6 +346,30 @@ def build_022_update():
     return render_update(config, "personaforge_022_update.js.in")
 
 
+PATCH_023_FILTER = """
+_RECALL_FILTER = install_recall_filter(getattr(HonchoMemory, "recall_context", None))
+logging.getLogger("jarvis_pilot_gate").warning("JARVIS Pilot recall filter %s",
+                                               "installed" if _RECALL_FILTER else "unavailable")
+"""
+
+
+def build_023_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.2.3\nimport logging",
+        *top_level(integrations / "personaforge_ingest.py", "INTENT_KEY", "is_recall_turn", "skip_recall_turns",
+                   "install_recall_filter", "ingest_finalized"),
+        PATCH_023_FILTER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.2.2", "async def ingest_finalized(", "def admission(", "def schedule_ingest(",
+        "def finalized_turn(", "def cached_intent(", "HonchoMemory"]}
+    return render_update(config, "personaforge_023_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -361,6 +385,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-023", action="store_true",
+                        help="Upgrade an installed 0.2.2 Pilot to 0.2.3 with intent-tagged memory and recall filtering")
     update.add_argument("--update-to-022", action="store_true",
                         help="Upgrade an installed 0.2.1 Pilot to 0.2.2 with the late casual and inform note")
     update.add_argument("--update-to-021", action="store_true",
@@ -396,6 +422,8 @@ def main():
         output = build_021_update()
     elif args.update_to_022:
         output = build_022_update()
+    elif args.update_to_023:
+        output = build_023_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
