@@ -5,9 +5,9 @@ fictional messages, tests: (1) whether the mood call extended with a
 feedback field tells corrections and praise of JARVIS's behaviour apart from
 ordinary requests, without hurting the mood reading; (2) the rule wording
 drafted for each correction, including ones that change or drop an
-existing rule; (3) whether a reply to
-a rule proposal approves, declines, amends or is unclear. Set JARVIS_MODEL
-to try another Ollama model. Nothing is written.
+existing rule; (2b) whether a new rule clashes with an existing one; (3)
+whether a reply to a rule proposal approves, declines, amends or is
+unclear. Set JARVIS_MODEL to try another Ollama model. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
 import types
@@ -74,6 +74,34 @@ APPROVAL_SCHEMA = {"type": "object", "additionalProperties": False,
                    "required": ["answer"],
                    "properties": {"answer": {"type": "string", "enum": [
                        "approve", "decline", "amend", "unclear"]}}}
+CLASH_PROMPT = (
+    "Two rules for an assistant are shown. Answer whether both can be followed"
+    " in the same reply. clash: following the new rule means breaking the"
+    " existing one. compatible: both can be followed together, even if they"
+    " are about related things.")
+CLASH_SCHEMA = {"type": "object", "additionalProperties": False,
+                "required": ["verdict"],
+                "properties": {"verdict": {"type": "string",
+                                           "enum": ["clash", "compatible"]}}}
+CLASHES = [
+    # (existing rule, new rule, expected)
+    ("Address the user as sir once in each reply.", "Do not call the user sir.",
+     "clash"),
+    ("Do not close a reply with an offer of further help.",
+     "Offer more help at the end of replies when it fits.", "clash"),
+    ("Use British spelling and avoid exclamation marks.",
+     "Use American spelling.", "clash"),
+    ("Lead with the answer or the result, then the detail.",
+     "Start replies with a short summary of the problem.", "clash"),
+    ("Do not joke about facts the user tells you.",
+     "Keep jokes out during troubleshooting.", "compatible"),
+    ("Lead with the answer or the result, then the detail.",
+     "Respond concisely; avoid lengthy explanations.", "compatible"),
+    ("Answer thanks briefly with a remark, not an offer.",
+     "Do not suggest breaks.", "compatible"),
+    ("Address the user as sir once in each reply.",
+     "Do not explain commands; assume the user knows Linux.", "compatible"),
+]
 BREAK = "You might consider a short break, sir. Ten minutes away works wonders."
 JOKE = "It seems the container has opted for early retirement, sir."
 LONG = ("df -h shows disk usage per filesystem, sir. The -h flag prints sizes"
@@ -196,6 +224,14 @@ def main():
         if "troubleshoot" in rule.lower() and "troubleshoot" not in user.lower():
             invented.append(user[:40])
         print(f"D|{expected}| {user} -> {rule}")
+    clashes_ok = 0
+    for existing, new_rule, expected in CLASHES:
+        verdict, _ = ask(CLASH_PROMPT, CLASH_SCHEMA,
+                         f"Existing rule: {existing}\nNew rule: {new_rule}", predict=16)
+        ok = verdict.get("verdict") == expected
+        clashes_ok += ok
+        print(f"C|{'ok' if ok else 'WRONG'}|{verdict.get('verdict')}| "
+              f"{existing[:38]} / {new_rule[:38]}")
     approvals = 0
     for user, expected in APPROVALS:
         answer, _ = ask(APPROVAL_PROMPT, APPROVAL_SCHEMA, framed(PROPOSAL, user),
@@ -207,6 +243,7 @@ def main():
         "feedback_correct": f"{right}/{len(FEEDBACK)}",
         "false_alarms": false_alarms,
         "invented_scope": invented,
+        "clash_correct": f"{clashes_ok}/{len(CLASHES)}",
         "approval_correct": f"{approvals}/{len(APPROVALS)}",
         "mood_call_ms_avg": round(sum(times) / len(times))}))
 
