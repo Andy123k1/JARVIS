@@ -64,14 +64,16 @@ COMPACT_DELIVERY = {
     "casual": (
         "For a playful remark, react with one dry observation that adds something new: "
         "an implication, a consequence or a wry comparison. Do not restate or paraphrase the remark. "
-        "For an ordinary social remark, respond naturally. For thanks or a goodbye, reply in a few words and stop. "
+        "For an ordinary social remark, respond naturally. For thanks or a goodbye, reply briefly in words that fit "
+        "the moment and offer nothing further. "
         "Use one or two short sentences. "
         "End on the observation itself: no offers of help, questions or suggestions unless the user asked for them. "
         "A playful remark needs no tool. Use any prior mention as a past conversation."
     ),
     "inform": (
         "The user is telling you a detail about their life. Acknowledge it in one short sentence in your own words "
-        "without repeating every detail back. Add no question, offer or suggestion unless they asked for one."
+        "that touches on the detail itself, without joking at its expense or repeating it back in full. "
+        "Add no question, offer or suggestion unless they asked for one."
     ),
     "urgent": (
         "Begin with the immediate action the user should take, followed by at most one essential check once safe. "

@@ -76,7 +76,7 @@ pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot mem
 
 ### Inform label (Pilot 0.2.1)
 
-The first live gate run classified a stated fact ("my blue binder lives on the second shelf") as casual, so it went to history and nothing was learned from it. The read-only probe compares the installed classifier with a candidate that adds an `inform` label for lasting facts, then samples brief replies to two facts and a thank-you under the installed and candidate cues and flags replies ending with an offer or question. Pilot 0.2.1 adds the label, a one-sentence acknowledgement cue for it, and a few-words rule for thanks and goodbyes. Facts labelled `inform` are observed by the gate. Generate the updater with `--update-to-021`.
+The first live gate run classified a stated fact ("my blue binder lives on the second shelf") as casual, so it went to history and nothing was learned from it. The read-only probe compares the installed classifier with a candidate that adds an `inform` label for lasting facts, then samples brief replies to two facts and a thank-you under the installed and candidate cues and flags replies ending with an offer or question. Pilot 0.2.1 adds the label, a one-sentence acknowledgement cue that touches on the stated detail without joking about it, and a rule to answer thanks and goodbyes briefly in fitting words with no further offer. Set `JARVIS_SKIP_LABELS=1` to sample replies only. Facts labelled `inform` are observed by the gate. Generate the updater with `--update-to-021`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Andy123k1/JARVIS/personaforge-pilot-regeneration-fixes/benchmarks/personaforge_inform_intent_probe.py | pct exec 107 -- docker exec -i open-webui python3 -B -
