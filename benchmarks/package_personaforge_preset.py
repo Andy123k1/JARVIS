@@ -381,7 +381,8 @@ def build_030_update():
     patch = "\n\n".join((
         "# JARVIS Pilot 0.3.0\nimport asyncio\nimport json\nimport time",
         module_source(integrations / "personaforge_expression.py"),
-        *top_level(integrations / "personaforge_delivery.py", "add_late_note", "_deliver", "_log_delivery"),
+        *top_level(integrations / "personaforge_delivery.py", "add_mood_note", "add_late_note", "_deliver",
+                   "_log_delivery"),
     ))
     delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
     system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)

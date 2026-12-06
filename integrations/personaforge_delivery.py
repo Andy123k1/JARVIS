@@ -16,7 +16,7 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_expression import (
-    ADDRESS, GUARDED_CASUAL, GUARDED_MOODS, _pilot_mood, expression_for, recent_context,
+    ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, recent_context,
 )
 
 
@@ -89,6 +89,15 @@ COMPACT_DELIVERY = {
 # Measured in whole conversations: this stopped closing offers on thanks without losing the address.
 LATE_NOTE_INTENTS = frozenset({"casual", "inform"})
 LATE_NOTE_PREFIX = "(Guidance for this reply: "
+
+
+def add_mood_note(message, text):
+    """Repeat a guarded mood's guidance after the latest user message on ordinary turns."""
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, str) or LATE_NOTE_PREFIX in content:
+        return False
+    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{text})"
+    return True
 
 
 def add_late_note(message, intent, mood_cue=None, cue=None):
@@ -201,7 +210,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
 
     reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
-    mood_cue = None
+    mood_cue = expression = None
     if not reasons:
         first, last = messages[0], messages[-1]
         # The mood call runs beside the intent call; its own diagnostics come back with the reading.
@@ -229,6 +238,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
     guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}"
     if mood_cue:
         guidance += f"\n{mood_cue} {ADDRESS}"
+        if (expression or {}).get("mood") in GUARDED_MOODS:
+            add_mood_note(messages[-1], f"{mood_cue} {GUARDED_CLOSING} {ADDRESS}")
     if reasons == ["intent=ideas"] and (points := earlier_ideas()):
         guidance += "\n" + ideas_regeneration_note(points)
     body["messages"] = add_or_update_system_message(guidance, messages)

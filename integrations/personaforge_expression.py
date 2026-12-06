@@ -55,7 +55,9 @@ OPENNESS_CUES = {
 }
 CHECK_IN = "This time, end with one light, caring question about how they are doing."
 # On casual turns a guarded mood replaces the dry-observation cue instead of competing with it.
-GUARDED_CASUAL = "Respond to the user's message naturally and briefly in your own words."
+GUARDED_CASUAL = ("Respond to the user's message naturally and briefly in your own words, and finish without offering"
+                  " further help.")
+GUARDED_CLOSING = "Finish when the request is answered, without offering further help."
 ADDRESS = "Address the user as sir."
 WIT_MOODS = frozenset({"playful", "upbeat"})
 GUARDED_MOODS = frozenset({"curt", "frustrated", "stressed", "low"})

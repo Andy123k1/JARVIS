@@ -35,7 +35,9 @@ OPEN = {"open": "The user is open to conversation; a little more personality"
 CHECK_IN = ("This time, end with one light, caring question about how they"
             " are doing.")
 GUARDED_CASUAL = ("Respond to the user's message naturally and briefly in your"
-                  " own words.")
+                  " own words, and finish without offering further help.")
+GUARDED_CLOSING = ("Finish when the request is answered, without offering"
+                   " further help.")
 GUARDED = ("curt", "frustrated", "stressed", "low")
 JOKE = [("user", "Give me a name for my new server."),
         ("assistant", "May I suggest 'Rackety', sir? It does have a certain ring.")]
@@ -138,6 +140,9 @@ def build(ns, params, personality, context, message, intent, cue, mood):
             [ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"], ns["ORDINARY_CLOSING"]]
             + ([cue + " Address the user as sir."] if cue else []))
         system, user = personality + "\n" + guidance, message
+        if cue and mood in GUARDED:
+            user = (f"{message}\n\n{ns['LATE_NOTE_PREFIX']}{cue} {GUARDED_CLOSING}"
+                    " Address the user as sir.)")
     system = "\n".join([params.get("system") or "", system])
     return ([{"role": "system", "content": system}] + history
             + [{"role": "user", "content": user}])
