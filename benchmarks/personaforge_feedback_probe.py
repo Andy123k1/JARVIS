@@ -3,11 +3,11 @@
 Read-only. Loads the installed Pilot with Open WebUI imports stubbed and, on
 fictional messages, tests: (1) whether the mood call extended with a
 feedback field tells corrections and praise of JARVIS's behaviour apart from
-ordinary requests, without hurting the mood reading; (2) the rule wording
-drafted from each message and whether it is lasting, one-off or not a
-rule; (3) whether a reply to a rule proposal approves, declines, amends or
-is unclear. Set JARVIS_MODEL to try another Ollama model. Nothing is
-written.
+ordinary requests, without hurting the mood reading; (2) the rule editor,
+which sees the standing rules and chooses to add, replace or remove rules,
+or treats the message as a one-off or not a rule; (3) whether a reply to
+a rule proposal approves, declines, amends or is unclear. Set JARVIS_MODEL
+to try another Ollama model. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
 import types
@@ -23,18 +23,36 @@ FEEDBACK_RULES = (
     " praise when it says JARVIS's way of replying was good; otherwise none."
     " Requests about tasks, devices, reminders or the user's own life are none,"
     " and so is a question asking JARVIS to explain what it said.")
-DRAFT_PROMPT = (
-    "The user's latest message may be feedback about how JARVIS behaves. Write"
-    " it as one standing rule for JARVIS, in the imperative, under 15 words."
-    " Keep only the scope the user stated and add no conditions they did not"
-    " mention. kind: lasting when it should apply from now on; one_off when the"
-    " user meant only this time or this conversation; not_a_rule when the"
-    " message is not really feedback about JARVIS's behaviour.")
-DRAFT_SCHEMA = {"type": "object", "additionalProperties": False,
-                "required": ["rule", "kind"],
-                "properties": {"rule": {"type": "string"},
-                               "kind": {"type": "string", "enum": [
-                                   "lasting", "one_off", "not_a_rule"]}}}
+RULES = [
+    "Address the user as sir once in each reply.",
+    "Do not close a reply with an offer of further help.",
+    "Answer thanks briefly with a remark, not an offer.",
+    "Do not joke about facts the user tells you.",
+    "Never say you have done or checked something unless a tool result shows it.",
+    "Lead with the answer or the result, then the detail.",
+    "Before a risky or irreversible action the user asked for, state the risk"
+    " once, plainly, then follow the user's decision.",
+    "Use British spelling and avoid exclamation marks.",
+]
+EDITOR_PROMPT = (
+    "You maintain JARVIS's standing rules, numbered below. Read the user's"
+    " latest message, with JARVIS's previous reply as context, and choose one"
+    " action. add: new lasting feedback about how JARVIS behaves that no rule"
+    " covers. replace: lasting feedback that contradicts or changes numbered"
+    " rules; list their numbers. remove: the user wants numbered rules dropped"
+    " with nothing in their place; list their numbers. one_off: feedback meant"
+    " only for this time or this conversation. not_a_rule: anything that is"
+    " not feedback about JARVIS's behaviour, including questions, jokes,"
+    " thanks and requests about tasks. For add and replace, write the new rule"
+    " in the imperative, under 15 words, keeping only the scope the user"
+    " stated. Otherwise leave rule empty.")
+EDITOR_SCHEMA = {"type": "object", "additionalProperties": False,
+                 "required": ["action", "rule", "targets"],
+                 "properties": {
+                     "action": {"type": "string", "enum": [
+                         "add", "replace", "remove", "one_off", "not_a_rule"]},
+                     "rule": {"type": "string"},
+                     "targets": {"type": "array", "items": {"type": "integer"}}}}
 APPROVAL_PROMPT = (
     "JARVIS asked whether to keep a proposed standing rule. Classify the"
     " user's reply. approve: a clear yes. decline: a clear no. amend: they want"
@@ -68,16 +86,19 @@ FEEDBACK = [
     (BREAK, "Can you stop the backup job? It's slowing everything down.",
      {"none"}),
 ]
-DRAFTS = [
-    # (JARVIS reply, user message, expected kind)
-    (BREAK, "stop telling me to take breaks", "lasting"),
-    (JOKE, "can you keep the jokes out when I'm troubleshooting", "lasting"),
-    (LONG, "you don't need to explain the commands, I know linux", "lasting"),
-    (LONG, "too long. shorter next time", "lasting"),
-    (JOKE, "please don't call me sir", "lasting"),
-    (LONG, "just this once, give me the long version", "one_off"),
-    (LONG, "why did you say that?", "not_a_rule"),
-    (JOKE, "haha good one", "not_a_rule"),
+EDITS = [
+    # (JARVIS reply, user message, expected action, expected targets)
+    (BREAK, "stop telling me to take breaks", "add", []),
+    (JOKE, "can you keep the jokes out when I'm troubleshooting", "add", []),
+    (LONG, "you don't need to explain the commands, I know linux", "add", []),
+    (LONG, "too long. shorter next time", "add", []),
+    (JOKE, "please don't call me sir", "replace", [1]),
+    (JOKE, "forget the rule about British spelling", "remove", [8]),
+    (LONG, "you can offer more help at the end again, that's fine", "remove", [2]),
+    (LONG, "just this once, give me the long version", "one_off", []),
+    (LONG, "why did you say that?", "not_a_rule", []),
+    (JOKE, "haha good one", "not_a_rule", []),
+    (JOKE, "stop the docker container on the nas", "not_a_rule", []),
 ]
 PROPOSAL = ("Understood, sir. Shall I make that a standing rule: 'Do not suggest"
             " taking breaks'?")
@@ -154,15 +175,19 @@ def main():
             false_alarms.append(user[:40])
         print(f"F|{'ok' if ok else 'WRONG'}|{reading.get('feedback')}|"
               f"{reading.get('mood')}/{reading.get('confidence')}| {user}")
-    drafts_ok, invented = 0, []
-    for jarvis, user, expected in DRAFTS:
-        draft, _ = ask(DRAFT_PROMPT, DRAFT_SCHEMA, framed(jarvis, user), predict=48)
-        ok = draft.get("kind") == expected
-        drafts_ok += ok
-        rule = str(draft.get("rule") or "")
+    numbered = "\n".join(f"{n}. {rule}" for n, rule in enumerate(RULES, 1))
+    edits_ok, invented = 0, []
+    for jarvis, user, action, targets in EDITS:
+        edit, _ = ask(EDITOR_PROMPT + "\n\nStanding rules:\n" + numbered,
+                      EDITOR_SCHEMA, framed(jarvis, user), predict=64)
+        ok = (edit.get("action") == action
+              and sorted(edit.get("targets") or []) == targets)
+        edits_ok += ok
+        rule = str(edit.get("rule") or "")
         if "troubleshoot" in rule.lower() and "troubleshoot" not in user.lower():
             invented.append(user[:40])
-        print(f"D|{'ok' if ok else 'WRONG'}|{draft.get('kind')}| {user} -> {rule}")
+        print(f"E|{'ok' if ok else 'WRONG'}|{edit.get('action')}|"
+              f"{edit.get('targets')}| {user} -> {rule}")
     approvals = 0
     for user, expected in APPROVALS:
         answer, _ = ask(APPROVAL_PROMPT, APPROVAL_SCHEMA, framed(PROPOSAL, user),
@@ -173,7 +198,7 @@ def main():
     print("Summary", json.dumps({
         "feedback_correct": f"{right}/{len(FEEDBACK)}",
         "false_alarms": false_alarms,
-        "draft_kind_correct": f"{drafts_ok}/{len(DRAFTS)}",
+        "edit_correct": f"{edits_ok}/{len(EDITS)}",
         "invented_scope": invented,
         "approval_correct": f"{approvals}/{len(APPROVALS)}",
         "mood_call_ms_avg": round(sum(times) / len(times))}))
