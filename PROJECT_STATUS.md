@@ -472,9 +472,11 @@ n8n and PostgreSQL run under Docker Compose in LXC 107. Open WebUI reads the com
 
 - Pilot 0.2.3 and the manager update were installed; the log confirmed `JARVIS Pilot recall filter installed`. A fictional fact stated in a new Pilot chat was searchable at the first poll after the gate wrote it, and Honcho derived it as a user fact. Asked from another new chat, JARVIS reported the fact correctly; that reply omitted "sir". With `timing_diagnostics` on, the Pilot's Honcho recall took 178 ms. After the recall question was stored with its `recall` tag, a read-only evidence probe for the same question returned the derived fact and the original statement and no longer included the recall question. The tagging and recall filter work as intended for new turns.
 
+- The 0.2.3 test chats were removed. The assistant peer's conclusion listing (the most recent 100) held no owner-confirmed entries. It contained user preferences filed as the assistant's own ("expresses a preference for raccoons, penguins, and space-themed topics"), restatements of user facts the user peer already holds, records of what JARVIS said or offered in earlier replies (Plato, the vacuum and mug lines, Linux distributions), behavioural notes about offers and a formal greeting, and one inductive conclusion that JARVIS "tends to express admiration for the vastness of space". Recall already withholds unreviewed assistant facts and preferences, and exact wording comes from stored messages, so none of these is needed. Added a manager command, `forget-observed PEER [--ids ...]`, that previews and removes unconfirmed conclusions about one peer with their descendants under one confirmation code. A mock test covered all, subset, owner-confirmed exclusion, invalid IDs and a stale code.
+
 ## Next action
 
-Remove the two 0.2.3 test chats with `forget-session`. Keep `timing_diagnostics` on so a future recall miss shows whether Honcho reads were slow. List the assistant peer's conclusions and review the misattributed preference conclusions from the audit before deleting any. Then begin Phase 3: persistent PersonaForge preferences and relationship signals.
+Install the manager update and review the `forget-observed jarvis-assistant` preview with the owner; apply it only after approval. Then begin Phase 3: persistent PersonaForge preferences and relationship signals.
 
 ## Session log template (append per session)
 - Date / night / actual labor:

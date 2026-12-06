@@ -19,6 +19,9 @@ DATA = Path(os.environ.get("JARVIS_HONCHO_DATA", "/app/backend/data"))
 CLIENT = build_opener(ProxyHandler({}))
 
 
+CONFIRMED_PREFIX = re.compile(r"^\[owner-confirmed:[0-9a-f]{64}\] ")
+
+
 def local_config():
     return json.loads((DATA / ".jarvis-honcho.json").read_text())
 
@@ -167,6 +170,27 @@ def forget_session(args):
           f"{len(deleted)} session(s) and queued their message cleanup.")
     refresh_cards(affected.values())
 
+def forget_observed(args):
+    """Remove conclusions about one peer that the owner never confirmed; optionally only the listed IDs."""
+    wanted = {item for item in (args.ids or "").split(",") if item}
+    if any(not re.fullmatch(r"[A-Za-z0-9_-]{6,80}", item) for item in wanted):
+        raise SystemExit("Use exact Honcho conclusion IDs, separated by commas.")
+    found = [item for item in conclusions({"observed_id": args.peer})
+             if not CONFIRMED_PREFIX.match(item.get("content") or "")
+             and (not wanted or item["id"] in wanted)]
+    missing = wanted - {item["id"] for item in found}
+    if missing:
+        raise SystemExit(f"Not found, already removed or owner-confirmed: {', '.join(sorted(missing))}")
+    if not found:
+        raise SystemExit("No unconfirmed conclusions about this peer remain.")
+    affected, order = descendants(found)
+    if not confirm(args, args.peer, affected.values()):
+        return
+    remove_conclusions(order)
+    print(f"Removed {len(order)} conclusion(s) about {args.peer}.")
+    refresh_cards(affected.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -184,6 +208,10 @@ def main():
         edit.add_argument("--confirm")
         if operation == "correct":
             edit.add_argument("text")
+    observed = commands.add_parser("forget-observed")
+    observed.add_argument("peer", choices=PEERS)
+    observed.add_argument("--ids", help="Comma-separated conclusion IDs; omit to select all unconfirmed ones")
+    observed.add_argument("--confirm")
     dream = commands.add_parser("consolidate")
     dream.add_argument("peer", choices=PEERS)
     args = parser.parse_args()
@@ -220,6 +248,8 @@ def run(args):
         print("Honcho accepted the consolidation request. Processing runs in the background.")
     elif args.operation == "forget-session":
         forget_session(args)
+    elif args.operation == "forget-observed":
+        forget_observed(args)
     else:
         original = selected_conclusion(args.id)
         affected, order = descendants([original])
