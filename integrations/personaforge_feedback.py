@@ -70,6 +70,9 @@ QUESTION = {
     "replace": "Shall I replace the standing rule '{old}' with '{rule}'?",
     "remove": "Shall I remove the standing rule '{old}'?",
 }
+SAME = ("The user asked to change the proposed rule, but the rule already covers that. Say so briefly in your own"
+        " words, then ask again whether to keep it. The question must contain the rule in quotation marks, word for"
+        " word: '{rule}'.")
 CONFIRM = " Confirm this in one short sentence that quotes the rule word for word, and do not ask about it again."
 ANSWER_STAGES = ("approve", "decline", "amend")
 NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
@@ -77,6 +80,11 @@ NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing r
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
 DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it in a few plain words without asking again."
 ANSWER_CUE = "Reply in one short, plain sentence."
+
+
+def _plain(text):
+    """Compare wording without quote style, case or a final full stop."""
+    return " ".join(re.sub(r"[\"'“”‘’`]", "", text).casefold().split()).rstrip(".")
 
 
 def _stems(text):
@@ -176,8 +184,10 @@ async def _feedback_cue(request, reading, chat_id, latest, context, regenerating
                 rule = await _draft(request, f"Recent conversation:\nUser: {pending['feedback']}\nJARVIS: {asked}"
                                              f"\n\nLatest user message:\n{latest}")
                 if rule:
+                    same = _plain(rule) == _plain(pending["rule"])
                     pending.update(rule=rule, rounds=pending["rounds"] + 1, at=now)
-                    return PROPOSE[pending["kind"]].format(**pending), summary
+                    summary["unchanged"] = same
+                    return (SAME if same else PROPOSE[pending["kind"]]).format(**pending), summary
             _PROPOSALS.pop(chat_id, None)  # Unclear or exhausted: the proposal lapses quietly.
         removal = bool(REMOVAL.search(latest))
         if not removal and (not reading or reading.get("feedback") != "correction"):
@@ -232,7 +242,7 @@ def show_proposal(body):
     if not entry or not isinstance(content, str):
         return body
     line, quoted, _ = entry
-    if all(text.casefold() in content.casefold() for text in quoted):
+    if all(_plain(text) in _plain(content) for text in quoted):
         return body
     addition = f"\n\n{line}"
     reply["content"] = content.rstrip() + addition
