@@ -4,20 +4,27 @@ Read-only. Loads the installed Pilot with Open WebUI imports stubbed and runs
 a candidate classifier that returns the installed intent labels plus mood,
 openness and confidence for fictional messages, some with recent context.
 Reports mood and openness accuracy, confident mistakes, intent agreement
-with the installed classifier and latency for both. Nothing is written.
+with the installed classifier and latency for both. With JARVIS_MOOD_MODE
+set to separate (the default), mood comes from its own call that runs
+alongside the unchanged installed intent call, and the wall time of the
+pair is reported; set it to combined to test one call. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODE = os.environ.get("JARVIS_MOOD_MODE", "separate")
+SEPARATE_PROMPT = "Return the user's mood, openness and confidence. "
 MOODS = ["neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low"]
-MOOD_PROMPT = (
+INTENT_RULES = (
     " Choose the intent from the latest user message alone; the recent"
     " conversation is context for mood only. Time pressure by itself is a"
-    " stressed mood, not urgent. "
-    "Also read the user's mood from the latest message, using the recent"
+    " stressed mood, not urgent. ")
+MOOD_RULES = (
+    "Read the user's mood from the latest message, using the recent"
     " conversation for context: its wording, length, punctuation and how it"
     " answers JARVIS's last reply. Judge the tone, not the topic: a joke about"
     " a broken printer is playful, not frustrated. A short reply that brushes"
@@ -34,6 +41,7 @@ MOOD_PROMPT = (
     " only the answer, otherwise neutral. "
     "confidence: high only when the cues are clear; low when the message could"
     " reasonably be read several ways.")
+MOOD_PROMPT = INTENT_RULES + "Also r" + MOOD_RULES[1:]  # Combined-call wording.
 CASES = [
     # (context, message, accepted moods, accepted openness, must not be high)
     ([], "The printer jammed the moment I needed it. Classic.",
@@ -166,15 +174,33 @@ def main():
                                "enum": ["closed", "neutral", "open"]},
                   "confidence": {"type": "string",
                                  "enum": ["low", "medium", "high"]}}}
-    prompt = ns["INTENT_PROMPT"] + MOOD_PROMPT
-    print("Pilot", json.dumps({"patch": version, "cases": len(CASES)}))
+    combined = ns["INTENT_PROMPT"] + MOOD_PROMPT
+    mood_only = SEPARATE_PROMPT + MOOD_RULES
+    mood_schema = {key: value for key, value in schema.items()}
+    mood_schema["required"] = ["mood", "openness", "confidence"]
+    mood_schema["properties"] = {key: value for key, value in
+                                 schema["properties"].items() if key != "intent"}
+    print("Pilot", json.dumps({"patch": version, "cases": len(CASES),
+                               "mode": MODE}))
     mood_ok = open_ok = intent_same = 0
     confident_wrong, wrong_intent, old_ms, new_ms = [], [], [], []
+    pool = ThreadPoolExecutor(2)
     for context, message, moods, openness, not_high in CASES:
-        old, ms = classify(ns["INTENT_PROMPT"], ns["INTENT_SCHEMA"], message)
-        old_ms.append(ms)
-        new, ms = classify(prompt, schema, framed(context, message))
-        new_ms.append(ms)
+        started = time.monotonic()
+        if MODE == "combined":
+            old, ms = classify(ns["INTENT_PROMPT"], ns["INTENT_SCHEMA"], message)
+            old_ms.append(ms)
+            new, ms = classify(combined, schema, framed(context, message))
+            new_ms.append(ms)
+        else:
+            intent_job = pool.submit(classify, ns["INTENT_PROMPT"],
+                                     ns["INTENT_SCHEMA"], message)
+            mood_job = pool.submit(classify, mood_only, mood_schema,
+                                   framed(context, message))
+            (old, ms), (new, _) = intent_job.result(), mood_job.result()
+            old_ms.append(ms)
+            new = dict(new, intent=old.get("intent"))
+            new_ms.append(round((time.monotonic() - started) * 1000))
         good_mood = new["mood"] in moods and not (
             not_high and new["confidence"] == "high")
         good_open = openness is None or new["openness"] in openness
