@@ -15,6 +15,7 @@ from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_c
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
+from integrations.personaforge_expression import _pilot_mood, expression_for, recent_context
 
 
 PILOT_LOG = logging.getLogger("jarvis_pilot")
@@ -88,12 +89,13 @@ LATE_NOTE_INTENTS = frozenset({"casual", "inform"})
 LATE_NOTE_PREFIX = "(Guidance for this reply: "
 
 
-def add_late_note(message, intent):
+def add_late_note(message, intent, mood_cue=None):
     """Append the turn's cue to the outgoing user message only; the saved chat is unchanged."""
     content = message.get("content")
     if intent not in LATE_NOTE_INTENTS or not isinstance(content, str) or LATE_NOTE_PREFIX in content:
         return False
-    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{COMPACT_DELIVERY[intent]} Address the user as sir.)"
+    mood = f" {mood_cue}" if mood_cue else ""
+    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{COMPACT_DELIVERY[intent]}{mood} Address the user as sir.)"
     return True
 
 
@@ -197,17 +199,31 @@ async def _deliver(body, metadata, model, request, personality, compact):
 
     reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
+    mood_cue = None
     if not reasons:
         first, last = messages[0], messages[-1]
+        # The mood call runs beside the intent call; its own diagnostics come back with the reading.
+        mood_task = asyncio.create_task(_pilot_mood(request, recent_context(messages) or last["content"]))
         intent = await _pilot_intent(request, last["content"])
+        reading, mood_notes = await mood_task
+        regenerating = "The user asked for a new reply" in str(first.get("content") or "")
+        mood_cue, expression = expression_for(
+            reading, metadata.get("chat_id"), metadata.get("user_id"), regenerating) if intent != "urgent" else (None, None)
+        note = _INTENT_NOTE.get()
+        if note is None:
+            note = {}
+            _INTENT_NOTE.set(note)
+        note.update(mood_notes, reading=reading, expression=expression)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             first["content"] = first["content"].replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
-            add_late_note(last, intent)
+            add_late_note(last, intent, mood_cue)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
     guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}"
+    if mood_cue:
+        guidance += "\n" + mood_cue
     if reasons == ["intent=ideas"] and (points := earlier_ideas()):
         guidance += "\n" + ideas_regeneration_note(points)
     body["messages"] = add_or_update_system_message(guidance, messages)
@@ -225,6 +241,9 @@ def _log_delivery(body, metadata, path, reasons, started):
         "honcho_evidence": "<honcho_evidence>" in system,
         "ideas_regeneration": "These ideas were already suggested" in system,
         "late_note": bool(messages) and LATE_NOTE_PREFIX in str(messages[-1].get("content") or ""),
+        "mood": (note.get("reading") or {}).get("mood"), "mood_confidence": (note.get("reading") or {}).get("confidence"),
+        "openness": (note.get("reading") or {}).get("openness"), "mood_ms": note.get("mood_ms"),
+        "mood_error": note.get("mood_error"), "expression": note.get("expression"),
         "system_messages": sum(
             1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
         "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),

@@ -32,6 +32,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_runtime",
     "integrations.personaforge_webui",
     "integrations.personaforge_ingest",
+    "integrations.personaforge_expression",
 }
 
 
@@ -65,13 +66,14 @@ def build_bundle(checkout):
         ("JARVIS Honcho recall", integrations / "honcho_memory.py", "HonchoMemory = Filter"),
         ("JARVIS regeneration", integrations / "personaforge_webui.py", "Regeneration = Filter"),
         ("JARVIS style rendering", integrations / "personaforge_runtime.py", ""),
+        ("JARVIS mood and expression", integrations / "personaforge_expression.py", ""),
         ("JARVIS turn-specific delivery", integrations / "personaforge_delivery.py", ""),
         ("JARVIS memory gate", integrations / "personaforge_ingest.py", ""),
         ("JARVIS pilot filter", integrations / "personaforge_preset.py", "PersonaForgePilot = Filter"),
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.2.3\n"""',
+        'version: 0.3.0\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -188,6 +190,10 @@ def top_level(path, *names):
     if missing:
         raise SystemExit(f"Missing definitions in {path.name}: {sorted(missing)}")
     return [ast.unparse(found[name]) for name in names]
+
+
+# Each in-place updater reproduces exactly only at the commit that introduced it, because later
+# commits change the module source it copies.
 
 
 def build_015_update():
@@ -370,6 +376,22 @@ def build_023_update():
     return render_update(config, "personaforge_023_update.js.in")
 
 
+def build_030_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.3.0\nimport asyncio\nimport json\nimport time",
+        module_source(integrations / "personaforge_expression.py"),
+        *top_level(integrations / "personaforge_delivery.py", "add_late_note", "_deliver", "_log_delivery"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.2.3", "async def _pilot_intent(", "def remember_intent(", "LATE_NOTE_PREFIX = ",
+        "COMPACT_DELIVERY = ", "_INTENT_NOTE = ", "earlier_ideas", "def _log_delivery("]}
+    return render_update(config, "personaforge_030_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -385,6 +407,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-030", action="store_true",
+                        help="Upgrade an installed 0.2.3 Pilot to 0.3.0 with per-message mood and expression")
     update.add_argument("--update-to-023", action="store_true",
                         help="Upgrade an installed 0.2.2 Pilot to 0.2.3 with intent-tagged memory and recall filtering")
     update.add_argument("--update-to-022", action="store_true",
@@ -424,6 +448,8 @@ def main():
         output = build_022_update()
     elif args.update_to_023:
         output = build_023_update()
+    elif args.update_to_030:
+        output = build_030_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
