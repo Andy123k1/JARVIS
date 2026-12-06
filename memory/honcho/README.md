@@ -249,6 +249,10 @@ Run `bash trial_deriver_context.sh --rollback BACKUP_DIRECTORY` in guest 107 wit
 
 Ollama publishes the worker alias in its model list. To hide it from the normal chat picker, open Open WebUI **Settings → Admin → Models**, find `qwen3:14b-12228`, and choose **Hide Model** from that row's **More Options** menu. This saves visibility in Open WebUI. Honcho uses the Ollama alias directly. In a new chat, select only **JARVIS** and use **Set as default** in the model picker to save the choice for your account. [Model visibility](https://github.com/open-webui/open-webui/blob/v0.13.5/src/lib/components/admin/Settings/Models/ModelMenu.svelte#L80) · [Personal model default](https://github.com/open-webui/open-webui/blob/v0.13.5/src/lib/components/chat/ModelSelector.svelte#L31)
 
+#### Align Dialectic
+
+The Honcho API runs Dialectic with plain `qwen3:14b` through Ollama's OpenAI-compatible endpoint, which uses Ollama's default context. On recall turns that call Dialectic, Ollama reloads Qwen for that context and again for the 12,228-token chat requests, and the Pilot's intent and mood calls timed out behind the reloads. `align_dialectic_context.sh` sets every Dialectic level in the API service to the `qwen3:14b-12228` alias the worker already uses, recreates only the API, verifies the setting and prints a backup for `--rollback`. `--check` reports the current API and worker models without changes. Recall is unavailable for a few seconds while the API restarts; JARVIS answers without memory in that window.
+
 #### Align session summaries
 
 With the worker context trial active, use the same alias for session summaries. This changes one worker setting and briefly restarts the deriver. The printed backup can be passed to the trial script's `--rollback` option to restore the derivation-only trial configuration.
