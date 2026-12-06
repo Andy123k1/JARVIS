@@ -4,9 +4,10 @@ Read-only. Loads the installed Pilot with Open WebUI imports stubbed and, on
 fictional messages, tests: (1) whether the mood call extended with a
 feedback field tells corrections and praise of JARVIS's behaviour apart from
 ordinary requests, without hurting the mood reading; (2) the rule wording
-drafted from each message and whether it is lasting, one-off or not a rule; (3) whether a reply
-to a rule proposal approves, declines, amends or is unclear. Set
-JARVIS_MODEL to try another Ollama model. Nothing is written.
+drafted from each message and whether it is lasting, one-off or not a
+rule; (3) whether a reply to a rule proposal approves, declines, amends or
+is unclear. Set JARVIS_MODEL to try another Ollama model. Nothing is
+written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
 import types
