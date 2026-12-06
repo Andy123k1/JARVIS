@@ -121,34 +121,45 @@ async def _pilot_mood(request, text):
 
 
 def expression_for(reading, chat_id, user_id, regenerating=False):
-    """Turn a reading into one bounded cue. Returns (cue or None, summary for the log)."""
+    """Turn a reading into one bounded cue. Returns (cue or None, summary for the log).
+
+    The chat keeps its last clear tone. A neutral, uncertain message or a failed reading inherits that tone
+    softly for up to 30 minutes; an uncertain reading of a different mood replaces it instead of being overridden.
+    """
     _prune(_CHAT_STATE, CHAT_TTL)
     _prune(_DAY_STATE, DAY_TTL)
     now = time.monotonic()
-    chat = _CHAT_STATE.get(chat_id) if chat_id else None
+    chat = (_CHAT_STATE.get(chat_id) if chat_id else None) or {}
     summary = {"mood": None, "strength": None, "check_in": False, "carried": None}
+    clear = chat.get("clear") if chat.get("clear") and now - chat["clear"]["at"] < CARRY_TTL else None
     if reading is None:
-        return None, summary
-    mood, confidence, openness = reading["mood"], reading["confidence"], reading["openness"]
-    if confidence == "low" and chat and chat.get("confidence") in ("medium", "high") and now - chat["at"] < CARRY_TTL:
-        mood, confidence, summary["carried"] = chat["mood"], "low", "chat"  # Keep the last clear tone, softly.
-    elif confidence == "low" and mood == "neutral" and user_id in _DAY_STATE:
-        mood, summary["carried"] = "low", "day"  # A hard day read earlier today colours a neutral message.
+        if not clear:
+            return None, summary
+        mood, confidence, openness, summary["carried"] = clear["mood"], "low", "neutral", "chat"
+    else:
+        mood, confidence, openness = reading["mood"], reading["confidence"], reading["openness"]
+        if confidence == "low" and mood == "neutral" and clear:
+            mood, summary["carried"] = clear["mood"], "chat"  # An unclear message keeps the chat's last clear tone.
+        elif confidence == "low" and mood == "neutral" and user_id in _DAY_STATE:
+            mood, summary["carried"] = "low", "day"  # A hard day read earlier today colours a neutral message.
     strength = {"high": "strong", "medium": "moderate", "low": "mild"}[confidence]
     parts = []
     if mood in GUARDED_MOODS or (mood in WIT_MOODS and strength != "mild"):
         parts.append(MOOD_CUES[mood] if strength != "mild" else f"Possibly: {MOOD_CUES[mood][0].lower()}{MOOD_CUES[mood][1:]}")
     if openness in OPENNESS_CUES and confidence != "low" and not (openness == "open" and mood in GUARDED_MOODS):
         parts.append(OPENNESS_CUES[openness])
-    asked = bool(chat and chat.get("checked_in"))
-    if reading["confidence"] == "low" and reading["mood"] == "low" and not asked and not regenerating:
+    asked = bool(chat.get("checked_in"))
+    if reading and reading["confidence"] == "low" and reading["mood"] == "low" and not asked and not regenerating:
         parts.append(CHECK_IN)
         asked = summary["check_in"] = True
-    if chat_id and not regenerating:
-        _CHAT_STATE[chat_id] = {"mood": reading["mood"], "confidence": reading["confidence"], "at": now,
-                                "checked_in": asked}
-        _CHAT_STATE[chat_id] = _CHAT_STATE.pop(chat_id)  # Most recent last, for pruning.
-    if user_id and reading["mood"] == "low" and reading["confidence"] in ("medium", "high"):
+    if chat_id and not regenerating and reading is not None:
+        if reading["confidence"] in ("medium", "high"):
+            clear = {"mood": reading["mood"], "at": now}
+        elif reading["mood"] != "neutral":
+            clear = None  # A different signal, even a weak one, ends the earlier tone.
+        _CHAT_STATE.pop(chat_id, None)
+        _CHAT_STATE[chat_id] = {"clear": clear, "checked_in": asked, "at": now}  # Most recent last, for pruning.
+    if user_id and reading and reading["mood"] == "low" and reading["confidence"] in ("medium", "high"):
         _DAY_STATE[user_id] = {"at": now}
     summary.update(mood=mood if parts else "neutral", strength=strength if parts else None)
     return (" ".join(parts) or None), summary
