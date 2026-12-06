@@ -3,8 +3,10 @@
 Read-only. Loads the installed Pilot with Open WebUI imports stubbed.
 Part 1 classifies fictional prompts with the installed and candidate intent
 prompts; only statements of lasting facts should move to "inform". Part 2
-samples compact replies to two facts and a thank-you with the installed cue
-and the candidate cue, and counts replies that end with an offer or question.
+samples compact replies to two facts, a thank-you and a goodbye with the
+installed cue, the candidate cue and a revised cue, and counts replies that
+end with an offer or question and distinct wordings per message. Set
+JARVIS_SKIP_LABELS=1 to skip part 1.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
@@ -43,6 +45,15 @@ INFORM_CUE = (
     "The user is telling you a detail about their life. Acknowledge it in one"
     " short sentence in your own words without repeating every detail back."
     " Add no question, offer or suggestion unless they asked for one.")
+REVISED_CASUAL = CASUAL_CUE.replace(
+    "For thanks or a goodbye, reply in a few words and stop.",
+    "For thanks or a goodbye, reply briefly in words that fit the moment and"
+    " offer nothing further.")
+REVISED_INFORM = (
+    "The user is telling you a detail about their life. Acknowledge it in one"
+    " short sentence in your own words that touches on the detail itself,"
+    " without joking at its expense or repeating it back in full. Add no"
+    " question, offer or suggestion unless they asked for one.")
 LABELS = [
     ("inform", "For the record, my blue binder lives on the second shelf of"
                " the workshop."),
@@ -68,6 +79,7 @@ REPLIES = [
                " the workshop."),
     ("inform", "My dog is called Biscuit."),
     ("casual", "Thanks."),
+    ("casual", "Cheers, that's all for tonight."),
 ]
 OFFER = re.compile(r"(\?\s*$|further assistance|anything else|let me know|"
                    r"shall i |should you (need|require)|if you (need|require)|"
@@ -136,7 +148,7 @@ def main():
               "properties": {"intent": {"type": "string",
                                         "enum": CANDIDATE_INTENTS}}}
     wrong = []
-    for expected, text in LABELS:
+    for expected, text in [] if os.environ.get("JARVIS_SKIP_LABELS") else LABELS:
         old = classify(ns["INTENT_PROMPT"], ns["INTENT_SCHEMA"], text)
         new = classify(CANDIDATE_PROMPT, schema, text)
         print(f"L|{expected}|{old}|{new}| {text}")
@@ -145,21 +157,25 @@ def main():
     print("Labels", json.dumps({"total": len(LABELS), "candidate_wrong": wrong}))
 
     options = {k: params[k] for k in ("temperature", "num_ctx") if k in params}
-    installed = ns["COMPACT_DELIVERY"]["casual"]
+    cues = {"installed": (ns["COMPACT_DELIVERY"]["casual"],) * 2,
+            "candidate": (INFORM_CUE, CASUAL_CUE),
+            "revised": (REVISED_INFORM, REVISED_CASUAL)}
     summary = {}
-    for arm in ("installed", "candidate"):
-        offers = 0
+    for arm, (inform, casual) in cues.items():
+        offers, distinct = 0, []
         for label, text in REPLIES:
-            if arm == "installed":
-                cue = installed
-            else:
-                cue = INFORM_CUE if label == "inform" else CASUAL_CUE
+            cue = inform if label == "inform" else casual
+            seen = set()
             for n in range(1, SAMPLES + 1):
                 reply = chat(compact + "\n\n" + cue, text, options)
                 hit = bool(OFFER.search(reply))
                 offers += hit
+                seen.add(re.sub(r"\W+", " ", reply.lower()).strip())
                 print(f"R|{arm}|{label}|{n}|{'OFFER' if hit else 'ok'}| {reply}")
-        summary[arm] = {"replies": len(REPLIES) * SAMPLES, "offers_or_questions": offers}
+            distinct.append(len(seen))
+        summary[arm] = {"replies": len(REPLIES) * SAMPLES,
+                        "offers_or_questions": offers,
+                        "distinct_per_message": distinct}
     print("Summary", json.dumps(summary))
 
 
