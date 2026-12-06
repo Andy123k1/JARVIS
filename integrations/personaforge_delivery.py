@@ -16,7 +16,7 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
-from integrations.personaforge_feedback import FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue
+from integrations.personaforge_feedback import FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue, rule_turn
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -229,7 +229,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
             note = {}
             _INTENT_NOTE.set(note)
         note.update(mood_notes, reading=reading, expression=expression)
-        if intent != "urgent":
+        if intent != "urgent" or rule_turn(metadata.get("chat_id"), last["content"]):
             # Runs before the rules are rendered, so an approved change already shapes this reply.
             rule_cue, note["proposal"] = await feedback_cue(
                 request, reading, metadata.get("chat_id"), last["content"],

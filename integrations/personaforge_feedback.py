@@ -24,9 +24,8 @@ FEEDBACK_NOTE_PREFIX = "(Rule note: "
 _PROPOSALS = {}
 DRAFT_PROMPT = (
     "Write the user's feedback about JARVIS as one standing rule for JARVIS, in"
-    " the imperative, under 15 words. Refer to the user as 'the user'. Keep only"
-    " what the user said: add no conditions, reasons or alternatives they did"
-    " not mention.")
+    " the imperative, under 15 words. Keep only what the user said: add no"
+    " conditions, reasons or alternatives they did not mention.")
 DRAFT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["rule"],
                 "properties": {"rule": {"type": "string"}}}
 CLASH_PROMPT = (
@@ -68,6 +67,8 @@ QUESTION = {
     "remove": "Shall I remove the standing rule '{old}'?",
 }
 CONFIRM = " Confirm this in one short sentence and do not ask about it again."
+NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
+             " no standing rule matched, so nothing was removed.")
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
 DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it briefly without asking again."
 
@@ -101,11 +102,12 @@ async def _draft(request, text):
 async def _proposal(request, latest, context):
     """Build add, replace or remove for a correction, or None when no rule can be drafted."""
     rules = _RULE_ITEMS.get()
-    if REMOVAL.search(latest):
+    if REMOVAL.search(latest):  # A removal request never becomes a new rule.
         wanted = _stems(latest)
         scored = sorted(((len(wanted & _stems(text)), rule_id, text) for rule_id, text in rules), reverse=True)
         if scored and scored[0][0] >= 1:
             return {"kind": "remove", "rule": "", "target": scored[0][1], "old": scored[0][2]}
+        return {"kind": "missing"}
     rule = await _draft(request, context)
     if not rule:
         return None
@@ -164,16 +166,22 @@ async def _feedback_cue(request, reading, chat_id, latest, context, regenerating
                 _PROPOSALS.pop(chat_id, None)
                 return DECLINED, summary
             if answer == "amend" and pending["rounds"] < MAX_AMENDS and pending["kind"] != "remove":
-                rule = await _draft(request, f"Original feedback: {pending['feedback']}\nChange requested: {latest}")
+                # Framed as the drafter was measured: the conversation, then the latest message.
+                rule = await _draft(request, f"Recent conversation:\nUser: {pending['feedback']}\nJARVIS: {asked}"
+                                             f"\n\nLatest user message:\n{latest}")
                 if rule:
                     pending.update(rule=rule, rounds=pending["rounds"] + 1, at=now)
                     return PROPOSE[pending["kind"]].format(**pending), summary
             _PROPOSALS.pop(chat_id, None)  # Unclear or exhausted: the proposal lapses quietly.
-        if not reading or reading.get("feedback") != "correction":
+        removal = bool(REMOVAL.search(latest))
+        if not removal and (not reading or reading.get("feedback") != "correction"):
             return None, summary if len(summary) > 1 else None
         proposal = await _proposal(request, latest, context)
         if not proposal:
             return None, summary if len(summary) > 1 else None
+        if proposal["kind"] == "missing":
+            summary.update(stage="not_found", kind="remove")
+            return NOT_FOUND, summary
         proposal.update(feedback=latest, rounds=0, at=now)
         _PROPOSALS[chat_id] = proposal
         summary.update(stage="proposed", kind=proposal["kind"])
@@ -181,6 +189,11 @@ async def _feedback_cue(request, reading, chat_id, latest, context, regenerating
     except Exception as error:  # A failed step never blocks the reply.
         summary["error"] = f"{type(error).__name__}: {str(error)[:120]}"
         return None, summary
+
+
+def rule_turn(chat_id, latest):
+    """Whether an urgent-labelled turn still belongs to the rule flow: a pending answer or a removal request."""
+    return bool(chat_id in _PROPOSALS or (isinstance(latest, str) and REMOVAL.search(latest)))
 
 
 def add_feedback_note(message, cue):
