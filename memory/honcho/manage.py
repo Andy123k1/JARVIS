@@ -208,6 +208,10 @@ def main():
         edit.add_argument("--confirm")
         if operation == "correct":
             edit.add_argument("text")
+    added = commands.add_parser("add")
+    added.add_argument("peer", choices=PEERS)
+    added.add_argument("text", nargs="+", help="One or more statements, each in its own quotes")
+    added.add_argument("--confirm")
     observed = commands.add_parser("forget-observed")
     observed.add_argument("peer", choices=PEERS)
     observed.add_argument("--ids", help="Comma-separated conclusion IDs; omit to select all unconfirmed ones")
@@ -250,6 +254,16 @@ def run(args):
         forget_session(args)
     elif args.operation == "forget-observed":
         forget_observed(args)
+    elif args.operation == "add":
+        texts = [text.strip() for text in args.text]
+        if any(not text or len(text) > 500 or any(ord(character) < 32 for character in text) for text in texts):
+            raise SystemExit("Provide confirmed sentences of 1–500 characters each.")
+        if not confirm(args, args.peer, [], texts):
+            return
+        for text in texts:
+            save_replacement(args.peer, text)
+        print(f"Saved {len(texts)} owner-confirmed statement(s) about {args.peer}.")
+        refresh_cards([{"observer_id": args.peer, "observed_id": args.peer}])
     else:
         original = selected_conclusion(args.id)
         affected, order = descendants([original])

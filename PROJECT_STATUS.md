@@ -474,9 +474,11 @@ n8n and PostgreSQL run under Docker Compose in LXC 107. Open WebUI reads the com
 
 - The 0.2.3 test chats were removed. The assistant peer's conclusion listing (the most recent 100) held no owner-confirmed entries. It contained user preferences filed as the assistant's own ("expresses a preference for raccoons, penguins, and space-themed topics"), restatements of user facts the user peer already holds, records of what JARVIS said or offered in earlier replies (Plato, the vacuum and mug lines, Linux distributions), behavioural notes about offers and a formal greeting, and one inductive conclusion that JARVIS "tends to express admiration for the vastness of space". Recall already withholds unreviewed assistant facts and preferences, and exact wording comes from stored messages, so none of these is needed. Added a manager command, `forget-observed PEER [--ids ...]`, that previews and removes unconfirmed conclusions about one peer with their descendants under one confirmation code. A mock test covered all, subset, owner-confirmed exclusion, invalid IDs and a stale code.
 
+- The full `forget-observed jarvis-assistant` preview listed 187 unconfirmed conclusions. Besides the categories above, about a dozen pairs described the user under the assistant's name: the user's name, music collection and genre preference, self-hosted music streaming, CachyOS desktop customisation and design taste, Proxmox, Home Assistant and game-modding interests, and one health detail. Deleting them without a replacement could remove facts that may exist nowhere else in Honcho. Added a manager command, `add PEER "Statement" ...`, that saves owner-confirmed statements after one preview and confirmation; recall treats them as confirmed personal facts. The cleanup waits until the owner confirms or corrects the proposed statements. A mock test covered preview, confirmation and the request sequence.
+
 ## Next action
 
-Install the manager update and review the `forget-observed jarvis-assistant` preview with the owner; apply it only after approval. Then begin Phase 3: persistent PersonaForge preferences and relationship signals.
+With the owner's approval, save the confirmed user statements with `add jarvis-user`, then apply `forget-observed jarvis-assistant` with a fresh preview. Then begin Phase 3: persistent PersonaForge preferences and relationship signals.
 
 ## Session log template (append per session)
 - Date / night / actual labor:
