@@ -519,9 +519,11 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 - Live 0.4.4 test. "Make it apply to every reply" now got "The rule … already applies to every reply, sir" and the question again. After "no", JARVIS said the rule "remains in effect" although nothing was saved: the decline cue said only "nothing changed". Prepared Pilot 0.4.5: the decline cue names the rule and states it was not saved (for a replacement, that the old rule stays and the new one was not saved; for a removal, that the rule stays). Offline tests passed on four layouts plus updater, gate and offline pilot tests.
 
+- Live 0.4.5 test. The offer came out as "I have noted your instruction. 'Do not start replies with "Certainly"'?", with no mention of a standing rule, and after "no" JARVIS said its replies "will not avoid starting with 'Certainly'", reading the answer as a reversal. Live one-at-a-time fixes of the cue wording were not converging, so a read-only probe now samples the installed offer, decline and approval cues against candidates (an offer that must use the words "standing rule", a decline that says only that the rule was not saved, rules quoted in curly quotes) on fictional turns built the way the Pilot delivers them, flagging unclear questions, missing quotes, false claims and missing confirmations. [Rule reply probe](benchmarks/personaforge_rule_reply_probe.py)
+
 ## Next action
 
-Install Pilot 0.4.5 and check that a declined rule is described as not saved. Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
+Run the rule reply probe and install the better-measured cue wording. Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
 
 ## Session log template (append per session)
 - Date / night / actual labor:
