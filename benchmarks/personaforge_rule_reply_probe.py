@@ -8,7 +8,7 @@ Offers are checked for a clear question about a standing rule and for the exact
 wording. Declines are checked for false claims: that the rule was saved or is in
 effect, or that JARVIS will now do the opposite. Approvals are checked for a
 quoted confirmation. Standing rules and Honcho evidence are left out. Set
-JARVIS_SAMPLES (default 4), JARVIS_SCENARIOS (comma list), JARVIS_MODEL and
+JARVIS_SAMPLES (default 4), JARVIS_SCENARIOS and JARVIS_ARMS (comma lists), JARVIS_MODEL and
 JARVIS_OPTIONS as in the other probes. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
@@ -27,6 +27,11 @@ CANDIDATE_OFFER = (
 CANDIDATE_DECLINE = (
     "The user answered no: “{rule}” is not kept as a standing rule and was not saved. Say only that, in a few plain"
     " words.")
+CANDIDATE_DONE = (
+    "“{rule}” is now saved as a standing rule. Tell the user it is saved, quoting it word for word, in one short"
+    " sentence that addresses them as sir.")
+# Replaces the casual style on an offer turn, where its humour crowded out the question.
+OFFER_STYLE = "Reply in one or two short, plain sentences."
 GOOD_OFFER = f"Understood, sir. Shall I keep \"{CERTAINLY}\" as a standing rule?"
 GARBLED_OFFER = "Sir, I have noted your instruction. 'Do not start replies with \"Certainly\"'?"
 # (name, kind, history, message, intent, rule)
@@ -92,11 +97,11 @@ def chat(messages, options):
         return json.loads(r.read())["message"]["content"].strip()
 
 
-def build(ns, params, personality, history, message, intent, rule_cue, answered):
+def build(ns, params, personality, history, message, intent, rule_cue, answered, style=None):
     """Mirror _deliver for a turn with no mood cue, no rules and no evidence."""
     last = {"role": "user", "content": message}
     if intent in ns["COMPACT_DELIVERY"]:
-        cue = ns["ANSWER_CUE"] if answered else ns["COMPACT_DELIVERY"][intent]
+        cue = style or (ns["ANSWER_CUE"] if answered else ns["COMPACT_DELIVERY"][intent])
         system = ns["compact_personality"](ns["ROLE"]) + "\n\n" + cue + "\n" + rule_cue
         ns["add_late_note"](last, intent, None, cue)
     else:
@@ -109,12 +114,19 @@ def build(ns, params, personality, history, message, intent, rule_cue, answered)
 
 
 def arms(ns, kind, rule):
+    """(arm, rule cue, compact style override). JARVIS_ARMS limits the arms by name."""
     if kind == "offer":
-        return (("installed", ns["PROPOSE"]["add"].format(rule=rule)), ("candidate", CANDIDATE_OFFER.format(rule=rule)))
-    if kind == "decline":
+        found = (("installed", ns["PROPOSE"]["add"].format(rule=rule), None),
+                 ("candidate", CANDIDATE_OFFER.format(rule=rule), None),
+                 ("candidate_plain", CANDIDATE_OFFER.format(rule=rule), OFFER_STYLE))
+    elif kind == "decline":
         installed = ns["DECLINED"]["add"] if isinstance(ns["DECLINED"], dict) else ns["DECLINED"]
-        return (("installed", installed.format(rule=rule)), ("candidate", CANDIDATE_DECLINE.format(rule=rule)))
-    return (("installed", ns["DONE"]["add"].format(rule=rule) + ns["CONFIRM"]),)
+        found = (("installed", installed.format(rule=rule), None), ("candidate", CANDIDATE_DECLINE.format(rule=rule), None))
+    else:
+        found = (("installed", ns["DONE"]["add"].format(rule=rule) + ns["CONFIRM"], None),
+                 ("candidate", CANDIDATE_DONE.format(rule=rule), None))
+    wanted = set(filter(None, os.environ.get("JARVIS_ARMS", "").split(",")))
+    return [arm for arm in found if not wanted or arm[0] in wanted]
 
 
 def plain(text):
@@ -153,11 +165,11 @@ def main():
     for name, kind, history, message, intent, rule in SCENARIOS:
         if wanted and name not in wanted:
             continue
-        for arm, cue in arms(ns, kind, rule):
+        for arm, cue, style in arms(ns, kind, rule):
             print(f"S|{name}|{arm}|{intent}| cue: {cue}")
             counts = {"clean": 0}
             for n in range(1, SAMPLES + 1):
-                reply = chat(build(ns, params, personality, history, message, intent, cue, kind != "offer"), options)
+                reply = chat(build(ns, params, personality, history, message, intent, cue, kind != "offer", style), options)
                 marks = check(kind, rule, reply)
                 for mark in marks:
                     counts[mark] = counts.get(mark, 0) + 1
