@@ -82,6 +82,14 @@ The first live gate run classified a stated fact ("my blue binder lives on the s
 curl -fsSL https://raw.githubusercontent.com/Andy123k1/JARVIS/personaforge-pilot-regeneration-fixes/benchmarks/personaforge_inform_intent_probe.py | pct exec 107 -- docker exec -i open-webui python3 -B -
 ```
 
+### Late note (Pilot 0.2.2)
+
+The chain probe replays the four-message gate test as whole conversations and flags replies without "sir" or with a closing offer. Arms are chosen with `JARVIS_ARMS` (`installed`, `late`, `late_sir`, `brief`). Pilot 0.2.2 adopts `late_sir` for compact casual and inform turns. Generate the updater with `--update-to-022`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Andy123k1/JARVIS/personaforge-pilot-regeneration-fixes/benchmarks/personaforge_chain_voice_probe.py | pct exec 107 -- docker exec -i -e JARVIS_ARMS=installed open-webui python3 -B -
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.

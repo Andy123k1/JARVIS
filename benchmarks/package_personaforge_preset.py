@@ -71,7 +71,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.2.1\n"""',
+        'version: 0.2.2\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -332,6 +332,20 @@ def build_021_update():
     return render_update(config, "personaforge_021_update.js.in")
 
 
+def build_022_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join(("# JARVIS Pilot 0.2.2", *top_level(
+        integrations / "personaforge_delivery.py", "LATE_NOTE_INTENTS", "LATE_NOTE_PREFIX", "add_late_note",
+        "_deliver", "_log_delivery")))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.2.1", "async def _deliver(", "def _log_delivery(", "def remember_intent(",
+        "COMPACT_DELIVERY = ", "TOOL_APPROVAL = ", "ORDINARY_CLOSING", "ideas_regeneration_note", "earlier_ideas"]}
+    return render_update(config, "personaforge_022_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -347,6 +361,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-022", action="store_true",
+                        help="Upgrade an installed 0.2.1 Pilot to 0.2.2 with the late casual and inform note")
     update.add_argument("--update-to-021", action="store_true",
                         help="Upgrade an installed 0.2.0 Pilot to 0.2.1 with the inform label")
     update.add_argument("--update-to-020", action="store_true",
@@ -378,6 +394,8 @@ def main():
         output = build_020_update()
     elif args.update_to_021:
         output = build_021_update()
+    elif args.update_to_022:
+        output = build_022_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

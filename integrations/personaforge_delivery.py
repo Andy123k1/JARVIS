@@ -82,6 +82,21 @@ COMPACT_DELIVERY = {
 }
 
 
+# Casual and inform cues are repeated after the latest user message, where Qwen weighs them most.
+# Measured in whole conversations: this stopped closing offers on thanks without losing the address.
+LATE_NOTE_INTENTS = frozenset({"casual", "inform"})
+LATE_NOTE_PREFIX = "(Guidance for this reply: "
+
+
+def add_late_note(message, intent):
+    """Append the turn's cue to the outgoing user message only; the saved chat is unchanged."""
+    content = message.get("content")
+    if intent not in LATE_NOTE_INTENTS or not isinstance(content, str) or LATE_NOTE_PREFIX in content:
+        return False
+    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{COMPACT_DELIVERY[intent]} Address the user as sir.)"
+    return True
+
+
 _INTENT_CACHE = {}
 INTENT_TTL = 6 * 3600
 
@@ -188,6 +203,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             first["content"] = first["content"].replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
+            add_late_note(last, intent)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
@@ -207,7 +223,9 @@ def _log_delivery(body, metadata, path, reasons, started):
         "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
         "intent_ms": note.get("intent_ms"), "regeneration_guidance": "The user asked for a new reply" in system,
         "honcho_evidence": "<honcho_evidence>" in system,
-        "ideas_regeneration": "These ideas were already suggested" in system, "system_messages": sum(
+        "ideas_regeneration": "These ideas were already suggested" in system,
+        "late_note": bool(messages) and LATE_NOTE_PREFIX in str(messages[-1].get("content") or ""),
+        "system_messages": sum(
             1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
         "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),
     }))
