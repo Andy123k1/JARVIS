@@ -75,7 +75,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.3.3\n"""',
+        'version: 0.3.4\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -457,6 +457,17 @@ def build_033_update():
     return render_update(config, "personaforge_033_update.js.in")
 
 
+def build_034_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join(("# JARVIS Pilot 0.3.4", *top_level(integrations / "personaforge_delivery.py", "_log_delivery")))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.3.3", "def _log_delivery(", "RULES_NOTE_PREFIX = ", "_RULE_CACHE = ", "_RULES = "]}
+    return render_update(config, "personaforge_034_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -472,6 +483,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-034", action="store_true",
+                        help="Upgrade an installed 0.3.3 Pilot to 0.3.4 with rules-note diagnostics")
     update.add_argument("--update-to-033", action="store_true",
                         help="Upgrade an installed 0.3.2 Pilot to 0.3.3 with the owner's standing rules")
     update.add_argument("--update-to-032", action="store_true",
@@ -527,6 +540,8 @@ def main():
         output = build_032_update()
     elif args.update_to_033:
         output = build_033_update()
+    elif args.update_to_034:
+        output = build_034_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

@@ -15,7 +15,7 @@ from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_c
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
-from integrations.personaforge_preferences import _RULE_CACHE, _RULES, add_rules_note, rules_text
+from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -271,6 +271,9 @@ def _log_delivery(body, metadata, path, reasons, started):
         "openness": (note.get("reading") or {}).get("openness"), "mood_ms": note.get("mood_ms"),
         "mood_error": note.get("mood_error"), "expression": note.get("expression"),
         "rules": len(_RULES.get()), "rules_error": _RULE_CACHE.get("error"),
+        "rules_note": bool(messages) and RULES_NOTE_PREFIX in str(messages[-1].get("content") or ""),
+        "last_role": messages[-1].get("role") if messages and isinstance(messages[-1], dict) else None,
+        "message_count": len(messages),
         "system_messages": sum(
             1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
         "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),
