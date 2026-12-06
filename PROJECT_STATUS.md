@@ -517,9 +517,11 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 - Live 0.4.3 test. The offer showed "Proposed rule: “Do not start replies with 'Certainly'.”" under JARVIS's question, and "no" got "I have noted your decision, sir." Two glitches: "make it apply to every reply" redrafted to the same rule and JARVIS repeated its earlier offer word for word; and JARVIS had quoted the rule in different quote marks, so the line duplicated it. Prepared Pilot 0.4.4: an unchanged redraft tells JARVIS to say the rule already covers that and ask again (logged as `unchanged`), and the duplicate check ignores quote style, case and a final full stop. Offline tests passed on four layouts plus updater, gate and offline pilot tests.
 
+- Live 0.4.4 test. "Make it apply to every reply" now got "The rule … already applies to every reply, sir" and the question again. After "no", JARVIS said the rule "remains in effect" although nothing was saved: the decline cue said only "nothing changed". Prepared Pilot 0.4.5: the decline cue names the rule and states it was not saved (for a replacement, that the old rule stays and the new one was not saved; for a removal, that the rule stays). Offline tests passed on four layouts plus updater, gate and offline pilot tests.
+
 ## Next action
 
-Install Pilot 0.4.4 (optional live check of an unchanged rewording). Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
+Install Pilot 0.4.5 and check that a declined rule is described as not saved. Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
 
 ## Session log template (append per session)
 - Date / night / actual labor:

@@ -78,7 +78,15 @@ ANSWER_STAGES = ("approve", "decline", "amend")
 NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
              " no standing rule matched, so nothing was removed.")
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
-DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it in a few plain words without asking again."
+# Named explicitly: "nothing changed" alone was read as the rule staying in effect.
+DECLINED = {
+    "add": "The user said no, so '{rule}' was not saved and is not a standing rule. Acknowledge that in a few plain"
+           " words without asking again.",
+    "replace": "The user said no, so '{old}' stays a standing rule and '{rule}' was not saved. Acknowledge that in a"
+               " few plain words without asking again.",
+    "remove": "The user said no, so '{old}' stays a standing rule. Acknowledge that in a few plain words without"
+              " asking again.",
+}
 ANSWER_CUE = "Reply in one short, plain sentence."
 
 
@@ -178,7 +186,7 @@ async def _feedback_cue(request, reading, chat_id, latest, context, regenerating
                 return DONE[pending["kind"]].format(**pending) + CONFIRM, summary
             if answer == "decline":
                 _PROPOSALS.pop(chat_id, None)
-                return DECLINED, summary
+                return DECLINED[pending["kind"]].format(**pending), summary
             if answer == "amend" and pending["rounds"] < MAX_AMENDS and pending["kind"] != "remove":
                 # Framed as the drafter was measured: the conversation, then the latest message.
                 rule = await _draft(request, f"Recent conversation:\nUser: {pending['feedback']}\nJARVIS: {asked}"

@@ -1,0 +1,60 @@
+(async () => {
+  const restore = false;
+  const token = localStorage.getItem("token");
+  if (!token) throw Error("Use the signed-in Open WebUI admin tab.");
+  const packed = [
+__PAYLOAD__
+  ].join("");
+  const bytes = Uint8Array.from(atob(packed), char => char.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const config = await new Response(stream).json();
+  const id = "jarvis_personaforge_pilot";
+  const path = "/api/v1/functions/id/" + id;
+  const key = id + "_before_045";
+  const marker = "# JARVIS Pilot 0.4.5";
+  async function api(url, data) {
+    const response = await fetch(url, {
+      method: data === undefined ? "GET" : "POST",
+      headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"},
+      body: data === undefined ? undefined : JSON.stringify(data)
+    });
+    if (!response.ok) throw Error(url + " returned HTTP " + response.status);
+    return response.json();
+  }
+  const [pilot, models] = await Promise.all([api(path), api("/api/v1/models/all")]);
+  const preset = models.find(row => row.id === "jarvis-personaforge-pilot");
+  const attached = models.filter(row => row.meta?.filterIds?.includes(id));
+  if (pilot?.id !== id || pilot.type !== "filter" || !pilot.is_active || pilot.is_global ||
+      attached.length !== 1 || preset?.base_model_id !== "qwen3:14b" || attached[0].id !== preset.id ||
+      preset.params?.system !== config.system)
+    throw Error("Could not verify the isolated Pilot filter and preset.");
+  async function save(content, expectMarker) {
+    const saved = await api(path + "/update", {id, name: pilot.name, meta: pilot.meta, content});
+    if (!saved?.is_active || typeof saved.content !== "string" || saved.content.includes(marker) !== expectMarker)
+      throw Error("Pilot filter verification failed.");
+  }
+  const installed = pilot.content.includes(marker);
+  if (restore) {
+    const backup = localStorage.getItem(key);
+    if (!installed) { console.log("Pilot 0.4.5 is not installed; nothing to restore."); return; }
+    if (!backup || backup.includes(marker)) throw Error("No 0.4.5 backup in this browser.");
+    await save(backup, false);
+    console.log("Pilot restored to the build saved before 0.4.5.");
+    return;
+  }
+  if (installed) { console.log("Pilot 0.4.5 is already installed."); return; }
+  const version = /^([ \t]*version:[ \t]*)0\.4\.4[ \t]*\r?$/m;
+  if (!version.test(pilot.content) || !config.required.every(text => pilot.content.includes(text)))
+    throw Error("Expected the installed Pilot 0.4.4.");
+  localStorage.setItem(key, pilot.content);
+  const content = pilot.content.replace(version, (_, prefix) => prefix + "0.4.5").trimEnd() + config.patch;
+  try {
+    await save(content, true);
+  } catch (error) {
+    try { await save(pilot.content, false); } catch (rollbackError) {
+      throw Error(error.message + " Automatic restore failed: " + rollbackError.message + " The backup is in this browser.");
+    }
+    throw Error(error.message + " The previous Pilot was restored.");
+  }
+  console.log("Pilot 0.4.5 installed. Set restore to true and paste again to roll back.");
+})().catch(error => console.error("Pilot 0.4.5:", error.message));
