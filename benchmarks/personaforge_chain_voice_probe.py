@@ -10,7 +10,8 @@ cue, "late_sir" adds the address to it, "brief" is a short in-character
 reminder. Flags replies
 without "sir" and replies that end with an offer or question. Honcho evidence
 is not included. The four messages are fictional test data.
-Set JARVIS_MODEL to try another Ollama model.
+Set JARVIS_MODEL to try another Ollama model and JARVIS_OPTIONS to a JSON
+object of sampling options that override the preset.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
@@ -98,8 +99,10 @@ def prompt_for(ns, params, personality, intent):
 def main():
     ns, params, personality, version = load_pilot()
     options = {k: params[k] for k in ("temperature", "num_ctx") if k in params}
+    options.update(json.loads(os.environ.get("JARVIS_OPTIONS") or "{}"))
     intents = [label(ns, text) for text in TURNS]
-    print("Pilot", json.dumps({"patch": version, "chains": CHAINS,
+    print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options,
+                               "chains": CHAINS,
                                "intents": intents}))
     summary = {}
     for arm in ARMS:

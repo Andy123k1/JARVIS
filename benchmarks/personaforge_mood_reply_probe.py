@@ -8,7 +8,8 @@ JARVIS_SCENARIOS to a comma list of names. Flags replies without "sir", replies 
 end with an offer or question, and check-in questions. Read the replies for
 tone: curt and frustrated turns should lose the jokes, playful turns should
 gain wit, a possible hard day should be gentle. Set JARVIS_MODEL to try
-another Ollama model. Nothing is written.
+another Ollama model and JARVIS_OPTIONS to a JSON object of sampling options
+that override the preset. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
@@ -153,7 +154,9 @@ def build(ns, params, personality, context, message, intent, cue, mood):
 def main():
     ns, params, personality, version = load_pilot()
     options = {k: params[k] for k in ("temperature", "num_ctx") if k in params}
-    print("Pilot", json.dumps({"patch": version, "samples": SAMPLES}))
+    options.update(json.loads(os.environ.get("JARVIS_OPTIONS") or "{}"))
+    print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options,
+                               "samples": SAMPLES}))
     summary = {}
     wanted = set(filter(None, os.environ.get("JARVIS_SCENARIOS", "").split(",")))
     for name, context, message, intent, mood, confidence, openness in SCENARIOS:
