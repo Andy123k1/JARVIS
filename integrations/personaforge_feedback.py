@@ -47,13 +47,16 @@ REMOVAL = re.compile(r"\b(forget|drop|remove|delete|scrap|get rid of|no longer)\
 STOP = frozenset("""the and for with about rule rules user users jarvis reply replies each once not don dont
 you your that this then when from more any all are was were have has can will would should just again
 also only very really please thanks""".split())
+# The user approves exact wording, so the question must show it; the rest of the question is JARVIS's own.
 PROPOSE = {
     "add": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly, in"
-            " your own words, whether to keep it as a standing rule, quoting it exactly: '{rule}'."),
-    "replace": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly"
-                " whether to replace the standing rule '{old}' with '{rule}', quoting both exactly."),
-    "remove": ("The user wants a standing rule dropped. Ask briefly whether to remove '{old}', quoting it exactly."
-               " It is not removed yet."),
+            " your own words, whether to keep it as a standing rule. The question must contain the rule in quotation"
+            " marks, word for word: '{rule}'."),
+    "replace": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly, in"
+                " your own words, whether to replace a standing rule. The question must contain both rules in quotation"
+                " marks, word for word: the old rule '{old}' and the new rule '{rule}'."),
+    "remove": ("The user wants a standing rule dropped. Ask briefly, in your own words, whether to remove it. The"
+               " question must contain the rule in quotation marks, word for word: '{old}'. It is not removed yet."),
 }
 DONE = {
     "add": "The standing rule '{rule}' was saved.",
@@ -66,7 +69,8 @@ QUESTION = {
     "replace": "Shall I replace the standing rule '{old}' with '{rule}'?",
     "remove": "Shall I remove the standing rule '{old}'?",
 }
-CONFIRM = " Confirm this in one short sentence and do not ask about it again."
+CONFIRM = " Confirm this in one short sentence that quotes the rule word for word, and do not ask about it again."
+ANSWER_STAGES = ("approve", "decline", "amend")
 NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
              " no standing rule matched, so nothing was removed.")
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."

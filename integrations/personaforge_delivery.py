@@ -16,7 +16,8 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
-from integrations.personaforge_feedback import FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue, rule_turn
+from integrations.personaforge_feedback import (
+    ANSWER_STAGES, FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue, rule_turn)
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -221,19 +222,22 @@ async def _deliver(body, metadata, model, request, personality, compact):
         intent = await _pilot_intent(request, last["content"])
         reading, mood_notes = await mood_task
         regenerating = "The user asked for a new reply" in str(first.get("content") or "")
-        mood_cue, expression = expression_for(
-            reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
-        ) if intent != "urgent" else (None, None)
         note = _INTENT_NOTE.get()
         if note is None:
             note = {}
             _INTENT_NOTE.set(note)
-        note.update(mood_notes, reading=reading, expression=expression)
+        note.update(mood_notes, reading=reading)
         if intent != "urgent" or rule_turn(metadata.get("chat_id"), last["content"]):
             # Runs before the rules are rendered, so an approved change already shapes this reply.
             rule_cue, note["proposal"] = await feedback_cue(
                 request, reading, metadata.get("chat_id"), last["content"],
                 recent_context(messages) or last["content"], regenerating)
+        # A bare answer to a rule question ("no", "yes") says nothing about the user's mood.
+        answered = (note.get("proposal") or {}).get("stage") in ANSWER_STAGES
+        mood_cue, expression = expression_for(
+            reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
+        ) if intent != "urgent" and not answered else (None, None)
+        note["expression"] = expression
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             cue = COMPACT_DELIVERY[intent]
