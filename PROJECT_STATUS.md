@@ -478,6 +478,20 @@ n8n and PostgreSQL run under Docker Compose in LXC 107. Open WebUI reads the com
 
 - The owner saved seven confirmed statements about himself with `add jarvis-user`, then removed all 187 unconfirmed conclusions about the assistant peer with `forget-observed`; the assistant card now holds only its identity line. Direction for the developing personality (owner, 2026-12-06): it should feel like talking to a perceptive person. Mood should be read from each message as it arrives, not only from patterns across conversations; expression should move per message (cooler, more cordial and brief when the user is curt; more wit when the user is open or playful; gentle and brief on a hard day), with a light question when the reading is uncertain. Approval is reserved for permanent rules. Proposed design: extend the existing per-message classifier call to return mood, openness and confidence from the latest message and the last exchanges; map them to bounded per-reply expression; smooth within a chat; keep mood out of Honcho and hold any same-day carry-over only in the Pilot's memory; ask lightly at most once per chat when a possible hard day is read with low confidence. A read-only probe measures accuracy, confident mistakes, intent agreement and latency on twenty fictional messages before any delivery change. [Mood probe](benchmarks/personaforge_mood_probe.py)
 
+
+## Developing personality tracker
+
+Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY_ARCHITECTURE.md](PERSONALITY_ARCHITECTURE.md). Status reflects live evidence only.
+
+| Requirement | Implementation | Status |
+| --- | --- | --- |
+| Persistent behavioral preferences | Owner-confirmed statements on the assistant peer, read by the Pilot each chat and ranked below the current request. First rules: "sir" once per reply, no closing offers, brief thanks, no jokes about stated facts. | Design approved; not built |
+| Approved feedback influencing personality development | In-chat corrections become a proposed rule that JARVIS asks to save; recurring relationship patterns become proposals; ratings feed the private training set. | Not built |
+| Automatic relationship-informed behavioral adaptation | Bounded familiarity, humor, detail and formality settings derived from both Honcho peers and their directional views, decaying without evidence, logged with sources, invalidated by deletion. | Not built |
+| Temporary conversational expression state | Per-message intent delivery (live) plus per-message mood, openness and confidence, smoothed within a chat, reset between chats, kept out of Honcho, with a light question when uncertain. | Intent delivery live; mood reader in measurement |
+| Personality continuity across sessions and restarts | Preferences and relationship evidence live in Honcho and are recomputed after restart; transient mood clears by design. Requires a restart and new-chat test. | Not tested |
+| Selective native psychological appraisal | Pinned PersonaForge appraisal stage on nuanced or emotionally sensitive turns only, selected by the mood reader; internal, bounded, never stored; compared with the expression-only path for quality and latency. | Not built |
+
 ## Next action
 
 Run the mood probe. If accuracy is high and confident mistakes are rare, build per-message expression from it in the Pilot with a reply-sampling check; otherwise refine the labels first. Build the approved-preferences layer on the assistant peer's owner-confirmed statements alongside it.
