@@ -32,6 +32,12 @@ PROJECT_CHECKPOINTS = (
     "When asked where a project left off or what comes next, look up the checkpoint using its exact saved project key. "
     "Ask for the key if needed. Report the checkpoint or lookup error. Offer an update when the user reports a completed milestone and next step."
 )
+# JARVIS asks before consequential tool use, in its own words. Qwen writes each question, so the wording varies.
+TOOL_APPROVAL = (
+    "Before using a tool that creates, changes, sends or deletes something, such as a calendar event, a note or a "
+    "saved checkpoint, ask the user in your own words to confirm exactly what you would do, then wait for a clear "
+    "yes. Read-only lookups need no confirmation. Never say an action happened unless a tool result confirms it."
+)
 # Measured on the live model: ideas replies ended with an offer 5/5 without this rule, 2/5 with it.
 ORDINARY_CLOSING = (
     "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
@@ -65,6 +71,31 @@ COMPACT_DELIVERY = {
         "Use only conditions the user reported. Speak in plain language and end after the check."
     ),
 }
+
+
+_INTENT_CACHE = {}
+INTENT_TTL = 6 * 3600
+
+
+def remember_intent(message_id, intent):
+    """Keep the label for a user message so the memory gate can reuse it without another model call."""
+    if not isinstance(message_id, str) or not intent:
+        return
+    now = time.monotonic()
+    if len(_INTENT_CACHE) >= 512:
+        for key, (_, expires) in list(_INTENT_CACHE.items()):
+            if expires <= now:
+                del _INTENT_CACHE[key]
+        while len(_INTENT_CACHE) >= 512:
+            del _INTENT_CACHE[next(iter(_INTENT_CACHE))]
+    _INTENT_CACHE[message_id] = (intent, now + INTENT_TTL)
+
+
+def cached_intent(message_id):
+    entry = _INTENT_CACHE.get(message_id)
+    if entry and entry[1] > time.monotonic():
+        return entry[0]
+    return None
 
 
 def compact_personality(role):
@@ -145,12 +176,13 @@ async def _deliver(body, metadata, model, request, personality, compact):
     if not reasons:
         first, last = messages[0], messages[-1]
         intent = await _pilot_intent(request, last["content"])
+        remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             first["content"] = first["content"].replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
-    guidance = f"{PROJECT_CHECKPOINTS}\n{ORDINARY_CLOSING}"
+    guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}"
     if reasons == ["intent=ideas"] and (points := earlier_ideas()):
         guidance += "\n" + ideas_regeneration_note(points)
     body["messages"] = add_or_update_system_message(guidance, messages)

@@ -98,7 +98,8 @@ def _history(result, terms, session, forgotten):
         return []
     evidence = []
     for message in result:
-        if not isinstance(message, dict) or message.get("session_id") == session or message.get("session_id") in forgotten:
+        if (not isinstance(message, dict) or message.get("session_id") in (session, f"{session}-history")
+                or message.get("session_id") in forgotten):
             continue
         content = message.get("content")
         if not isinstance(content, str) or not terms.intersection(_terms(content)):

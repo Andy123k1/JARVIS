@@ -31,6 +31,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_delivery",
     "integrations.personaforge_runtime",
     "integrations.personaforge_webui",
+    "integrations.personaforge_ingest",
 }
 
 
@@ -65,11 +66,12 @@ def build_bundle(checkout):
         ("JARVIS regeneration", integrations / "personaforge_webui.py", "Regeneration = Filter"),
         ("JARVIS style rendering", integrations / "personaforge_runtime.py", ""),
         ("JARVIS turn-specific delivery", integrations / "personaforge_delivery.py", ""),
+        ("JARVIS memory gate", integrations / "personaforge_ingest.py", ""),
         ("JARVIS pilot filter", integrations / "personaforge_preset.py", "PersonaForgePilot = Filter"),
     )
     sections = [
-        '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated read-only Honcho and PersonaForge pilot.\n'
-        'version: 0.1.9\n"""',
+        '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
+        'version: 0.2.0\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -266,6 +268,57 @@ def build_019_update():
     return render_update(config, "personaforge_019_update.js.in")
 
 
+PATCH_020_WRAPPER = """
+from pydantic import BaseModel as _GateBaseModel
+
+_PilotBefore020 = Filter
+_GateBaseValves = getattr(_PilotBefore020, "Valves", None) or _GateBaseModel
+
+
+class Filter(_PilotBefore020):
+    class Valves(_GateBaseValves):
+        memory_gate: bool = False
+        learn_from_assistant_replies: bool = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.valves = self.Valves()
+        honcho = type(getattr(self, "honcho", None))
+        spaces = [getattr(getattr(honcho, name, None), "__globals__", None)
+                  for name in ("outlet", "__init__", "inlet", "recall_context")]
+        space = next((ns for ns in spaces if isinstance(ns, dict) and "_scope" in ns), None)
+        self.gate_missing = bind_honcho_helpers(space)
+
+    async def inlet(self, body, __user__, __metadata__, __model__, __request__=None):
+        body = await super().inlet(body, __user__, __metadata__, __model__, __request__)
+        if getattr(self.valves, "memory_gate", False) and __metadata__.get("model_id") == PILOT_MODEL:
+            if self.gate_missing:
+                GATE_LOG.warning("JARVIS Pilot memory gate inactive; missing %s", self.gate_missing)
+            else:
+                schedule_ingest(__user__, __metadata__, __model__, lambda text: _pilot_intent(__request__, text),
+                                learn_from_assistant=getattr(self.valves, "learn_from_assistant_replies", False))
+        return body
+"""
+
+
+def build_020_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.2.0\nimport asyncio\nimport logging\nimport re\nimport time",
+        *top_level(integrations / "personaforge_delivery.py", "TOOL_APPROVAL", "_INTENT_CACHE", "INTENT_TTL",
+                   "remember_intent", "cached_intent", "_deliver"),
+        module_source(integrations / "personaforge_ingest.py"),
+        PATCH_020_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.1.9", "PILOT_MODEL = ", "async def _deliver(", "_pilot_intent", "HonchoMemory",
+        "ORDINARY_CLOSING", "ideas_regeneration_note", "add_or_update_system_message"]}
+    return render_update(config, "personaforge_020_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -281,6 +334,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-020", action="store_true",
+                        help="Upgrade an installed 0.1.9 Pilot to 0.2.0 with the memory gate")
     update.add_argument("--update-to-019", action="store_true",
                         help="Upgrade an installed 0.1.8 Pilot to 0.1.9")
     update.add_argument("--update-to-018", action="store_true",
@@ -304,6 +359,8 @@ def main():
         output = build_018_update()
     elif args.update_to_019:
         output = build_019_update()
+    elif args.update_to_020:
+        output = build_020_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

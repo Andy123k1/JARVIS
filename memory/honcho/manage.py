@@ -134,22 +134,26 @@ def session_id(value):
 
 
 def forget_session(args):
-    snapshot = request("GET", f"/sessions/{args.id}/context?tokens=250", missing=True)
-    if snapshot is None:
+    # The Pilot's memory gate keeps history-only turns in a companion chat-UUID-history session.
+    sessions = [args.id, f"{args.id}-history"]
+    active = [session for session in sessions
+              if request("GET", f"/sessions/{session}/context?tokens=250", missing=True) is not None]
+    if not active:
         raise SystemExit("The selected Honcho session is no longer active.")
-    affected, order = descendants(conclusions({"session_id": args.id}))
+    found = [item for session in active for item in conclusions({"session_id": session})]
+    affected, order = descendants(found)
     if not confirm(args, args.id, affected.values()):
         return
-    # Keep Open WebUI from re-ingesting this session if the original chat is opened again.
+    # Keep Open WebUI from re-ingesting these sessions if the original chat is opened again.
     with os.fdopen(os.open(DATA / ".jarvis-honcho-forgotten", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a") as blocked:
-        blocked.write(f"{args.id}\n")
+        blocked.write("".join(f"{session}\n" for session in sessions))
         blocked.flush()
         os.fsync(blocked.fileno())
     remove_conclusions(order)
-    request("DELETE", f"/sessions/{args.id}")
-    print("Honcho accepted the session deletion and queued its message cleanup.")
+    for session in active:
+        request("DELETE", f"/sessions/{session}")
+    print(f"Honcho accepted the deletion of {len(active)} session(s) and queued their message cleanup.")
     refresh_cards(affected.values())
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

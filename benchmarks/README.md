@@ -66,6 +66,14 @@ The diversity probe loads the installed Pilot with Open WebUI imports stubbed, r
 pct exec 107 -- docker exec -i -e JARVIS_SAMPLES=5 -e VERBOSE=1 open-webui python3 -B - < benchmarks/personaforge_diversity_probe.py
 ```
 
+### Memory gate (Pilot 0.2.0)
+
+Pilot 0.2.0 adds finalized-turn ingestion into the existing two Honcho peers, off by default. Enable it in the Pilot function's Valves with `memory_gate`; `learn_from_assistant_replies` stays off unless attribution improves. Each run logs one metadata-only line. Install the updated manager so `forget-session` also removes the companion `chat-UUID-history` session. Generate the updater with `--update-to-020`.
+
+```bash
+pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot memory gate'
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.
