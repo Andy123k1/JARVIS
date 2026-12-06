@@ -17,7 +17,7 @@ from open_webui.utils.misc import add_or_update_system_message
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
 from integrations.personaforge_feedback import (
-    ANSWER_STAGES, FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue, rule_turn)
+    ANSWER_CUE, ANSWER_STAGES, FEEDBACK_NOTE_PREFIX, add_feedback_note, feedback_cue, remember_display, rule_turn)
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -234,6 +234,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
                 recent_context(messages) or last["content"], regenerating)
         # A bare answer to a rule question ("no", "yes") says nothing about the user's mood.
         answered = (note.get("proposal") or {}).get("stage") in ANSWER_STAGES
+        if rule_cue and (note.get("proposal") or {}).get("stage") in ("proposed", "amend"):
+            remember_display(metadata.get("message_id"), metadata.get("chat_id"))
         mood_cue, expression = expression_for(
             reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
         ) if intent != "urgent" and not answered else (None, None)
@@ -243,6 +245,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
             cue = COMPACT_DELIVERY[intent]
             if intent == "casual" and mood_cue and (expression or {}).get("mood") in GUARDED_MOODS:
                 cue = GUARDED_CASUAL
+            if answered:
+                cue = ANSWER_CUE
             rules = rules_text()
             first["content"] = first["content"].replace(
                 personality, f"{compact}\n\n{cue}" + (f"\n{rules}" if rules else "")

@@ -77,7 +77,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.4.2\n"""',
+        'version: 0.4.3\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -523,6 +523,37 @@ def build_042_update():
     return render_update(config, "personaforge_042_update.js.in")
 
 
+PATCH_043_WRAPPER = """
+_PilotBefore043 = Filter
+
+
+class Filter(_PilotBefore043):
+    def outlet(self, body: dict) -> dict:
+        try:
+            return show_proposal(body)
+        except Exception:  # The display line is a convenience; the reply stands without it.
+            return body
+"""
+
+
+def build_043_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.4.3",
+        *top_level(integrations / "personaforge_feedback.py", "DECLINED", "ANSWER_CUE", "_DISPLAYS", "display_line",
+                   "remember_display", "show_proposal"),
+        *top_level(integrations / "personaforge_delivery.py", "_deliver"),
+        PATCH_043_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.4.2", "ANSWER_STAGES = ", "async def _deliver(", "_PROPOSALS = ", "PROPOSAL_TTL = ",
+        "class Filter("]}
+    return render_update(config, "personaforge_043_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -538,6 +569,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-043", action="store_true",
+                        help="Upgrade an installed 0.4.2 Pilot to 0.4.3: exact proposed wording under the reply")
     update.add_argument("--update-to-042", action="store_true",
                         help="Upgrade an installed 0.4.1 Pilot to 0.4.2: quoted rule wording, no mood on rule answers")
     update.add_argument("--update-to-041", action="store_true",
@@ -609,6 +642,8 @@ def main():
         output = build_041_update()
     elif args.update_to_042:
         output = build_042_update()
+    elif args.update_to_043:
+        output = build_043_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

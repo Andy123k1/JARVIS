@@ -12,6 +12,7 @@ from integrations.honcho_memory import Filter as HonchoMemory
 from integrations.personaforge_bridge import format_evidence, reset_earlier_ideas, select_evidence
 from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality
 from integrations.personaforge_ingest import schedule_ingest
+from integrations.personaforge_feedback import show_proposal
 from integrations.personaforge_preferences import load_pilot_rules
 from integrations.personaforge_runtime import PROFILE, load_personality
 from integrations.personaforge_webui import PILOT_MODEL, Filter as Regeneration
@@ -56,6 +57,12 @@ class Filter:
             schedule_ingest(__user__, __metadata__, __model__, lambda text: _pilot_intent(__request__, text),
                             learn_from_assistant=self.valves.learn_from_assistant_replies)
         return body
+
+    def outlet(self, body: dict) -> dict:
+        try:
+            return show_proposal(body)
+        except Exception:  # The display line is a convenience; the reply stands without it.
+            return body
 
     async def _with_memory(self, body, user, metadata, model):
         if metadata.get("model_id") != PILOT_MODEL:

@@ -22,6 +22,7 @@ PROPOSAL_TTL = 15 * 60
 MAX_AMENDS = 2
 FEEDBACK_NOTE_PREFIX = "(Rule note: "
 _PROPOSALS = {}
+_DISPLAYS = {}
 DRAFT_PROMPT = (
     "Write the user's feedback about JARVIS as one standing rule for JARVIS, in"
     " the imperative, under 15 words. Keep only what the user said: add no"
@@ -74,7 +75,8 @@ ANSWER_STAGES = ("approve", "decline", "amend")
 NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
              " no standing rule matched, so nothing was removed.")
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
-DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it briefly without asking again."
+DECLINED = "The user declined the proposed rule, so nothing changed. Acknowledge it in a few plain words without asking again."
+ANSWER_CUE = "Reply in one short, plain sentence."
 
 
 def _stems(text):
@@ -198,6 +200,49 @@ async def _feedback_cue(request, reading, chat_id, latest, context, regenerating
 def rule_turn(chat_id, latest):
     """Whether an urgent-labelled turn still belongs to the rule flow: a pending answer or a removal request."""
     return bool(chat_id in _PROPOSALS or (isinstance(latest, str) and REMOVAL.search(latest)))
+
+
+def display_line(proposal):
+    """The exact wording under JARVIS's question, so the owner approves text they can see."""
+    if proposal["kind"] == "replace":
+        return f"Current rule: “{proposal['old']}”\nProposed rule: “{proposal['rule']}”", (proposal["old"], proposal["rule"])
+    if proposal["kind"] == "remove":
+        return f"Rule to remove: “{proposal['old']}”", (proposal["old"],)
+    return f"Proposed rule: “{proposal['rule']}”", (proposal["rule"],)
+
+
+def remember_display(message_id, chat_id):
+    proposal = _PROPOSALS.get(chat_id)
+    if not proposal or not isinstance(message_id, str):
+        return
+    now = time.monotonic()
+    for key in [key for key, value in _DISPLAYS.items() if now - value[2] > PROPOSAL_TTL]:
+        _DISPLAYS.pop(key, None)
+    _DISPLAYS[message_id] = (*display_line(proposal), now)
+
+
+def show_proposal(body):
+    """Outlet: add the proposed wording under the finished reply unless the reply already quotes it."""
+    messages = body.get("messages") or []
+    reply = messages[-1] if messages and isinstance(messages[-1], dict) else {}
+    if reply.get("role") != "assistant" or not reply.get("id") or reply.get("id") != body.get("id"):
+        return body
+    entry = _DISPLAYS.pop(reply["id"], None)
+    content = reply.get("content")
+    if not entry or not isinstance(content, str):
+        return body
+    line, quoted, _ = entry
+    if all(text.casefold() in content.casefold() for text in quoted):
+        return body
+    addition = f"\n\n{line}"
+    reply["content"] = content.rstrip() + addition
+    for item in reversed(reply.get("output") if isinstance(reply.get("output"), list) else []):
+        if isinstance(item, dict) and item.get("type") == "message" and isinstance(item.get("content"), list):
+            for part in reversed(item["content"]):
+                if isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str):
+                    part["text"] = part["text"].rstrip() + addition
+                    return body
+    return body
 
 
 def add_feedback_note(message, cue):
