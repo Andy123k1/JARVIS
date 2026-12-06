@@ -198,8 +198,13 @@ def run(args):
         result = request("POST", f"/conclusions/list?size={args.limit}", {"filters": filters})
         print_json(result["items"])
     elif args.operation == "sessions":
-        result = request("POST", "/sessions/list?size=25", {})
-        print_json([{"id": row["id"], "created_at": row["created_at"]} for row in result["items"]])
+        rows, page = [], 1
+        while page is not None:
+            result = request("POST", f"/sessions/list?size=100&page={page}", {})
+            rows.extend(result["items"])
+            page = page + 1 if page < (result["pages"] or 0) else None
+        rows.sort(key=lambda row: row["created_at"], reverse=True)  # Newest first.
+        print_json([{"id": row["id"], "created_at": row["created_at"]} for row in rows[:25]])
     elif args.operation == "cards":
         print_json({peer: request("GET", f"/peers/{peer}/card")["peer_card"] for peer in PEERS})
     elif args.operation == "status":

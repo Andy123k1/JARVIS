@@ -4,7 +4,8 @@ Read-only. Runs the two Honcho reads the Pilot's recall uses for one question
 (message search and the user peer's conclusion query), first with the
 filter's 1.5 s timeout and then with a long timeout, and reports timings,
 matching sources, sessions and whether each is excluded as forgotten. Also
-reports the deriver queue. Set JARVIS_QUERY to test another question. Prints
+reports the deriver queue and the fields and metadata Honcho returns
+with each message. Set JARVIS_QUERY to test another question. Prints
 up to 120 characters of each match; use it with fictional test data.
 """
 import json, os, re, time
@@ -60,6 +61,7 @@ def show_search(rows, wanted):
             "peer": row.get("peer_id"), "session": row.get("session_id"),
             "forgotten": row.get("session_id") in FORGOTTEN,
             "shared_terms": match, "time": row.get("created_at"),
+            "fields": sorted(row), "metadata": row.get("metadata"),
             "text": text[:120]}, ensure_ascii=False))
 
 
