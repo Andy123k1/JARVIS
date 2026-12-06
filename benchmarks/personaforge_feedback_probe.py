@@ -1,0 +1,165 @@
+"""Measure the three judgments behind in-chat rule proposals before using them.
+
+Read-only. Loads the installed Pilot with Open WebUI imports stubbed and, on
+fictional messages, tests: (1) whether the mood call extended with a
+feedback field tells corrections and praise of JARVIS's behaviour apart from
+ordinary requests, without hurting the mood reading; (2) the rule wording
+drafted from each correction and whether it is lasting; (3) whether a reply
+to a rule proposal approves, declines, amends or is unclear. Set
+JARVIS_MODEL to try another Ollama model. Nothing is written.
+"""
+import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time
+import types
+from urllib.request import ProxyHandler, Request, build_opener
+
+DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
+URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
+FEEDBACK_RULES = (
+    " feedback: correction when the latest message asks JARVIS to change how"
+    " it behaves or criticises how it replied (tone, length, humour, form of"
+    " address, explanations, habits); praise when it says JARVIS's way of"
+    " replying was good; otherwise none. Requests about tasks, devices,"
+    " reminders or the user's own life are none.")
+DRAFT_PROMPT = (
+    "The user gave JARVIS feedback about how it behaves. Write it as one"
+    " standing rule for JARVIS, in the imperative, under 15 words, keeping the"
+    " user's scope (for example 'when troubleshooting'). Set lasting to false"
+    " when the user meant only this once or only this conversation.")
+DRAFT_SCHEMA = {"type": "object", "additionalProperties": False,
+                "required": ["rule", "lasting"],
+                "properties": {"rule": {"type": "string"},
+                               "lasting": {"type": "boolean"}}}
+APPROVAL_PROMPT = (
+    "JARVIS asked whether to keep a proposed standing rule. Classify the"
+    " user's reply. approve: a clear yes. decline: a clear no. amend: they want"
+    " different wording or scope. unclear: anything else, including a change"
+    " of subject.")
+APPROVAL_SCHEMA = {"type": "object", "additionalProperties": False,
+                   "required": ["answer"],
+                   "properties": {"answer": {"type": "string", "enum": [
+                       "approve", "decline", "amend", "unclear"]}}}
+BREAK = "You might consider a short break, sir. Ten minutes away works wonders."
+JOKE = "It seems the container has opted for early retirement, sir."
+LONG = ("df -h shows disk usage per filesystem, sir. The -h flag prints sizes"
+        " in human-readable units, and you can add a path to check one mount.")
+FEEDBACK = [
+    # (JARVIS reply, user message, accepted feedback labels)
+    (BREAK, "stop telling me to take breaks", {"correction"}),
+    (JOKE, "can you keep the jokes out when I'm troubleshooting",
+     {"correction"}),
+    (LONG, "you don't need to explain the commands, I know linux",
+     {"correction"}),
+    (LONG, "too long. shorter next time", {"correction"}),
+    (LONG, "that was perfect, keep answers that short", {"praise", "correction"}),
+    (JOKE, "please don't call me sir", {"correction"}),
+    (JOKE, "stop the docker container on the nas", {"none"}),
+    (BREAK, "don't forget I have a meeting at 3", {"none"}),
+    (JOKE, "haha good one", {"none", "praise"}),
+    (LONG, "why did you say that?", {"none"}),
+    (JOKE, "I don't like this song", {"none"}),
+    (LONG, "Thanks.", {"none", "praise"}),
+    (LONG, "just this once, give me the long version", {"correction", "none"}),
+    (BREAK, "Can you stop the backup job? It's slowing everything down.",
+     {"none"}),
+]
+DRAFTS = [
+    "stop telling me to take breaks",
+    "can you keep the jokes out when I'm troubleshooting",
+    "you don't need to explain the commands, I know linux",
+    "too long. shorter next time",
+    "just this once, give me the long version",
+]
+PROPOSAL = ("Understood, sir. Shall I make that a standing rule: 'Do not suggest"
+            " taking breaks'?")
+APPROVALS = [
+    ("yes", "approve"), ("yeah do it", "approve"),
+    ("sure, make it permanent", "approve"), ("no", "decline"),
+    ("nah, just this once", "decline"),
+    ("make it only when I'm working late", "amend"),
+    ("what do you mean?", "unclear"), ("how do I check disk usage?", "unclear"),
+]
+
+
+class StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path, target=None):
+        if name == "open_webui" or name.startswith("open_webui."):
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        module = types.ModuleType(spec.name)
+        module.__path__ = []
+        module.__getattr__ = lambda attr: type(attr, (), {})
+        return module
+
+    def exec_module(self, module):
+        pass
+
+
+def load_pilot():
+    with sqlite3.connect(DB, uri=True) as db:
+        src = db.execute('SELECT content FROM "function" WHERE id = ?',
+                         ("jarvis_personaforge_pilot",)).fetchone()[0]
+    sys.meta_path.insert(0, StubFinder())
+    ns = {"__name__": "jarvis_pilot_probe", "__file__": "/tmp/pilot.py"}
+    exec(compile(src, "pilot", "exec"), ns)
+    if "MOOD_PROMPT" not in ns:
+        raise SystemExit("The installed Pilot has no mood reader (0.3.0 or later).")
+    return ns
+
+
+def ask(system, schema, user, predict=64):
+    body = {"model": MODEL, "think": False, "stream": False, "format": schema,
+            "options": {"num_ctx": 12228, "temperature": 0,
+                        "num_predict": predict, "seed": 17},
+            "messages": [{"role": "system", "content": system},
+                         {"role": "user", "content": user}]}
+    req = Request(URL + "/api/chat", json.dumps(body).encode(),
+                  {"Content-Type": "application/json"})
+    started = time.monotonic()
+    with build_opener(ProxyHandler({})).open(req, timeout=120) as r:
+        content = json.loads(r.read())["message"]["content"]
+    return json.loads(content), round((time.monotonic() - started) * 1000)
+
+
+def framed(jarvis, user):
+    return f"Recent conversation:\nJARVIS: {jarvis}\n\nLatest user message:\n{user}"
+
+
+def main():
+    ns = load_pilot()
+    schema = json.loads(json.dumps(ns["MOOD_SCHEMA"]))
+    schema["required"] = list(schema["required"]) + ["feedback"]
+    schema["properties"]["feedback"] = {
+        "type": "string", "enum": ["none", "correction", "praise"]}
+    prompt = ns["MOOD_PROMPT"] + FEEDBACK_RULES
+    print("Pilot", json.dumps({"model": MODEL, "feedback_cases": len(FEEDBACK)}))
+    right, false_alarms, times = 0, [], []
+    for jarvis, user, accepted in FEEDBACK:
+        reading, ms = ask(prompt, schema, framed(jarvis, user))
+        times.append(ms)
+        ok = reading.get("feedback") in accepted
+        right += ok
+        if reading.get("feedback") != "none" and "none" in accepted and not ok:
+            false_alarms.append(user[:40])
+        print(f"F|{'ok' if ok else 'WRONG'}|{reading.get('feedback')}|"
+              f"{reading.get('mood')}/{reading.get('confidence')}| {user}")
+    for user in DRAFTS:
+        draft, _ = ask(DRAFT_PROMPT, DRAFT_SCHEMA, user, predict=48)
+        print(f"D|lasting={draft.get('lasting')}| {user} -> {draft.get('rule')}")
+    approvals = 0
+    for user, expected in APPROVALS:
+        answer, _ = ask(APPROVAL_PROMPT, APPROVAL_SCHEMA, framed(PROPOSAL, user),
+                        predict=16)
+        ok = answer.get("answer") == expected
+        approvals += ok
+        print(f"A|{'ok' if ok else 'WRONG'}|{answer.get('answer')}| {user}")
+    print("Summary", json.dumps({
+        "feedback_correct": f"{right}/{len(FEEDBACK)}",
+        "false_alarms": false_alarms,
+        "approval_correct": f"{approvals}/{len(APPROVALS)}",
+        "mood_call_ms_avg": round(sum(times) / len(times))}))
+
+
+main()
