@@ -16,7 +16,8 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_expression import (
-    ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, recent_context,
+    ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
+    recent_context,
 )
 
 
@@ -219,7 +220,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
         reading, mood_notes = await mood_task
         regenerating = "The user asked for a new reply" in str(first.get("content") or "")
         mood_cue, expression = expression_for(
-            reading, metadata.get("chat_id"), metadata.get("user_id"), regenerating) if intent != "urgent" else (None, None)
+            reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
+        ) if intent != "urgent" else (None, None)
         note = _INTENT_NOTE.get()
         if note is None:
             note = {}

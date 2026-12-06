@@ -43,7 +43,7 @@ MOOD_SCHEMA = {
 }
 MOOD_CUES = {
     "curt": "The user is being brief. Match it: answer cordially and concisely, without humour.",
-    "frustrated": "The user is frustrated. Stay calm and efficient, focus on the fix and leave out humour.",
+    "frustrated": "The user is frustrated. Stay calm and efficient, help with what they asked about and leave out humour.",
     "stressed": "The user is under pressure. Be brief and direct, lead with what to do and leave out humour.",
     "low": "The user seems to be having a hard time. Be gentle, warm and brief; use humour only if they do.",
     "playful": "The user is in a playful mood. Bring more wit and a little banter while still answering.",
@@ -119,6 +119,13 @@ async def _pilot_mood(request, text):
     finally:
         diagnostics["mood_ms"] = round((time.monotonic() - started) * 1000)
 
+
+def reading_for_intent(reading, intent):
+    """A casual remark about a mishap often reads as frustration; ignore that reading unless it is confident."""
+    if (reading and intent == "casual" and reading["confidence"] == "low"
+            and reading["mood"] in ("frustrated", "stressed")):
+        return dict(reading, mood="neutral")
+    return reading
 
 def expression_for(reading, chat_id, user_id, regenerating=False):
     """Turn a reading into one bounded cue. Returns (cue or None, summary for the log).

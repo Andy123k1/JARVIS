@@ -21,8 +21,8 @@ SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "3"))
 CUES = {
     "curt": "The user is being brief. Match it: answer cordially and concisely,"
             " without humour.",
-    "frustrated": "The user is frustrated. Stay calm and efficient, focus on the"
-                  " fix and leave out humour.",
+    "frustrated": "The user is frustrated. Stay calm and efficient, help with what"
+                  " they asked about and leave out humour.",
     "stressed": "The user is under pressure. Be brief and direct, lead with what"
                 " to do and leave out humour.",
     "low": "The user seems to be having a hard time. Be gentle, warm and brief;"
