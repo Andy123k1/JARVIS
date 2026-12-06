@@ -1,4 +1,4 @@
-"""Select brief delivery for casual and urgent turns on the PersonaForge Pilot."""
+"""Select brief delivery for casual, inform and urgent turns on the PersonaForge Pilot."""
 
 import asyncio
 import contextvars
@@ -49,11 +49,13 @@ INTENT_PROMPT = (
     "recall: the user asks what they previously said, liked, or discussed. "
     "ideas: the user asks for suggestions, ideas or recommendations where many different answers would be acceptable. "
     "help: the user asks a question with a specific answer, or wants advice or action, even if worded playfully. "
-    "casual: a low-stakes remark or playful observation with no task or request. "
+    "inform: the user states a lasting fact about themselves, their belongings, people, plans or preferences "
+    "without asking for anything, such as where something is kept or what they like. "
+    "casual: a low-stakes remark, greeting, thanks or playful observation with no task, request or lasting fact. "
     "A mundane action described with a mildly absurd purpose can be casual even without an explicit joke. "
     "Use other if the purpose is unclear. Judge the actual request and urgency from the message."
 )
-INTENTS = ("casual", "help", "ideas", "urgent", "recall", "other")
+INTENTS = ("casual", "inform", "help", "ideas", "urgent", "recall", "other")
 INTENT_SCHEMA = {
     "type": "object", "properties": {"intent": {"type": "string", "enum": list(INTENTS)}},
     "required": ["intent"], "additionalProperties": False,
@@ -62,9 +64,14 @@ COMPACT_DELIVERY = {
     "casual": (
         "For a playful remark, react with one dry observation that adds something new: "
         "an implication, a consequence or a wry comparison. Do not restate or paraphrase the remark. "
-        "For an ordinary social remark, respond naturally. Use one or two short sentences. "
+        "For an ordinary social remark, respond naturally. For thanks or a goodbye, reply in a few words and stop. "
+        "Use one or two short sentences. "
         "End on the observation itself: no offers of help, questions or suggestions unless the user asked for them. "
         "A playful remark needs no tool. Use any prior mention as a past conversation."
+    ),
+    "inform": (
+        "The user is telling you a detail about their life. Acknowledge it in one short sentence in your own words "
+        "without repeating every detail back. Add no question, offer or suggestion unless they asked for one."
     ),
     "urgent": (
         "Begin with the immediate action the user should take, followed by at most one essential check once safe. "

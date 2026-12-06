@@ -74,6 +74,14 @@ Pilot 0.2.0 adds finalized-turn ingestion into the existing two Honcho peers, of
 pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot memory gate'
 ```
 
+### Inform label (Pilot 0.2.1)
+
+The first live gate run classified a stated fact ("my blue binder lives on the second shelf") as casual, so it went to history and nothing was learned from it. The read-only probe compares the installed classifier with a candidate that adds an `inform` label for lasting facts, then samples brief replies to two facts and a thank-you under the installed and candidate cues and flags replies ending with an offer or question. Pilot 0.2.1 adds the label, a one-sentence acknowledgement cue for it, and a few-words rule for thanks and goodbyes. Facts labelled `inform` are observed by the gate. Generate the updater with `--update-to-021`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Andy123k1/JARVIS/personaforge-pilot-regeneration-fixes/benchmarks/personaforge_inform_intent_probe.py | pct exec 107 -- docker exec -i open-webui python3 -B -
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.
