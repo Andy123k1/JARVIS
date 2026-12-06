@@ -3,7 +3,8 @@
 Read-only. Loads the installed Pilot with Open WebUI imports stubbed, builds
 the prompt each fictional scenario would get on its delivery path, and
 samples Qwen with the installed guidance and with the candidate mood cue
-added where 0.3.0 would add it. Flags replies without "sir", replies that
+added where 0.3.0 would add it. Set JARVIS_ONLY=mood to skip the installed arm and
+JARVIS_SCENARIOS to a comma list of names. Flags replies without "sir", replies that
 end with an offer or question, and check-in questions. Read the replies for
 tone: curt and frustrated turns should lose the jokes, playful turns should
 gain wit, a possible hard day should be gentle. Nothing is written.
@@ -31,7 +32,11 @@ CUES = {
 OPEN = {"open": "The user is open to conversation; a little more personality"
                 " suits.",
         "closed": "The user wants just the answer; keep it lean."}
-CHECK_IN = "If it fits naturally, ask lightly how they are; ask only this once."
+CHECK_IN = ("This time, end with one light, caring question about how they"
+            " are doing.")
+GUARDED_CASUAL = ("Respond to the user's message naturally and briefly in your"
+                  " own words.")
+GUARDED = ("curt", "frustrated", "stressed", "low")
 JOKE = [("user", "Give me a name for my new server."),
         ("assistant", "May I suggest 'Rackety', sir? It does have a certain ring.")]
 NAS = [("user", "The NAS share won't mount."),
@@ -105,7 +110,7 @@ def mood_cue(mood, confidence, openness):
     """Mirror expression_for for a single reading with no carried state."""
     parts, strength = [], {"high": "strong", "medium": "moderate",
                            "low": "mild"}[confidence]
-    guarded = mood in ("curt", "frustrated", "stressed", "low")
+    guarded = mood in GUARDED
     if guarded or (mood in ("playful", "upbeat") and strength != "mild"):
         cue = CUES[mood]
         parts.append(cue if strength != "mild"
@@ -118,17 +123,20 @@ def mood_cue(mood, confidence, openness):
     return " ".join(parts) or None
 
 
-def build(ns, params, personality, context, message, intent, cue):
+def build(ns, params, personality, context, message, intent, cue, mood):
     history = [{"role": role, "content": text} for role, text in context]
     if intent in ns["COMPACT_DELIVERY"]:
-        system = (ns["compact_personality"](ns["ROLE"]) + "\n\n"
-                  + ns["COMPACT_DELIVERY"][intent])
-        mood = f" {cue}" if cue else ""
+        style = ns["COMPACT_DELIVERY"][intent]
+        if intent == "casual" and cue and mood in GUARDED:
+            style = GUARDED_CASUAL
+        system = ns["compact_personality"](ns["ROLE"]) + "\n\n" + style
+        extra = f" {cue}" if cue else ""
         user = (f"{message}\n\n{ns['LATE_NOTE_PREFIX']}"
-                f"{ns['COMPACT_DELIVERY'][intent]}{mood} Address the user as sir.)")
+                f"{style}{extra} Address the user as sir.)")
     else:
-        guidance = "\n".join([ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"],
-                              ns["ORDINARY_CLOSING"]] + ([cue] if cue else []))
+        guidance = "\n".join(
+            [ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"], ns["ORDINARY_CLOSING"]]
+            + ([cue + " Address the user as sir."] if cue else []))
         system, user = personality + "\n" + guidance, message
     system = "\n".join([params.get("system") or "", system])
     return ([{"role": "system", "content": system}] + history
@@ -140,14 +148,20 @@ def main():
     options = {k: params[k] for k in ("temperature", "num_ctx") if k in params}
     print("Pilot", json.dumps({"patch": version, "samples": SAMPLES}))
     summary = {}
+    wanted = set(filter(None, os.environ.get("JARVIS_SCENARIOS", "").split(",")))
     for name, context, message, intent, mood, confidence, openness in SCENARIOS:
+        if wanted and name not in wanted:
+            continue
         cue = mood_cue(mood, confidence, openness)
         print(f"S|{name}|{intent}|{mood}/{confidence}/{openness}| cue: {cue}")
-        for arm, arm_cue in (("installed", None), ("mood", cue)):
+        arms = (("installed", None), ("mood", cue))
+        if os.environ.get("JARVIS_ONLY"):
+            arms = arms[1:]
+        for arm, arm_cue in arms:
             flags = {"no_sir": 0, "offer": 0, "check_in": 0}
             for n in range(1, SAMPLES + 1):
                 reply = chat(build(ns, params, personality, context, message,
-                                   intent, arm_cue), options)
+                                   intent, arm_cue, mood), options)
                 marks = []
                 if not SIR.search(reply):
                     marks.append("NO_SIR")

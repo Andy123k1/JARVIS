@@ -15,7 +15,9 @@ from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_c
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
-from integrations.personaforge_expression import _pilot_mood, expression_for, recent_context
+from integrations.personaforge_expression import (
+    ADDRESS, GUARDED_CASUAL, GUARDED_MOODS, _pilot_mood, expression_for, recent_context,
+)
 
 
 PILOT_LOG = logging.getLogger("jarvis_pilot")
@@ -89,13 +91,13 @@ LATE_NOTE_INTENTS = frozenset({"casual", "inform"})
 LATE_NOTE_PREFIX = "(Guidance for this reply: "
 
 
-def add_late_note(message, intent, mood_cue=None):
+def add_late_note(message, intent, mood_cue=None, cue=None):
     """Append the turn's cue to the outgoing user message only; the saved chat is unchanged."""
     content = message.get("content")
     if intent not in LATE_NOTE_INTENTS or not isinstance(content, str) or LATE_NOTE_PREFIX in content:
         return False
     mood = f" {mood_cue}" if mood_cue else ""
-    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{COMPACT_DELIVERY[intent]}{mood} Address the user as sir.)"
+    message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{cue or COMPACT_DELIVERY[intent]}{mood} Address the user as sir.)"
     return True
 
 
@@ -216,14 +218,17 @@ async def _deliver(body, metadata, model, request, personality, compact):
         note.update(mood_notes, reading=reading, expression=expression)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
-            first["content"] = first["content"].replace(personality, f"{compact}\n\n{COMPACT_DELIVERY[intent]}", 1)
-            add_late_note(last, intent, mood_cue)
+            cue = COMPACT_DELIVERY[intent]
+            if intent == "casual" and mood_cue and (expression or {}).get("mood") in GUARDED_MOODS:
+                cue = GUARDED_CASUAL
+            first["content"] = first["content"].replace(personality, f"{compact}\n\n{cue}", 1)
+            add_late_note(last, intent, mood_cue, cue)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
     guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}"
     if mood_cue:
-        guidance += "\n" + mood_cue
+        guidance += f"\n{mood_cue} {ADDRESS}"
     if reasons == ["intent=ideas"] and (points := earlier_ideas()):
         guidance += "\n" + ideas_regeneration_note(points)
     body["messages"] = add_or_update_system_message(guidance, messages)

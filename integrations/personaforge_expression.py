@@ -53,7 +53,10 @@ OPENNESS_CUES = {
     "open": "The user is open to conversation; a little more personality suits.",
     "closed": "The user wants just the answer; keep it lean.",
 }
-CHECK_IN = "If it fits naturally, ask lightly how they are; ask only this once."
+CHECK_IN = "This time, end with one light, caring question about how they are doing."
+# On casual turns a guarded mood replaces the dry-observation cue instead of competing with it.
+GUARDED_CASUAL = "Respond to the user's message naturally and briefly in your own words."
+ADDRESS = "Address the user as sir."
 WIT_MOODS = frozenset({"playful", "upbeat"})
 GUARDED_MOODS = frozenset({"curt", "frustrated", "stressed", "low"})
 CHAT_TTL = 6 * 3600
