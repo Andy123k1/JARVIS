@@ -133,6 +133,16 @@ def session_id(value):
     raise argparse.ArgumentTypeError("Use an exact Honcho chat-UUID session ID.")
 
 
+def delete_session(session):
+    try:
+        request("DELETE", f"/sessions/{session}")
+    except SystemExit as error:
+        if "HTTP 404" in str(error):
+            return False
+        raise
+    return True
+
+
 def forget_session(args):
     # The Pilot's memory gate keeps history-only turns in a companion chat-UUID-history session.
     sessions = [args.id, f"{args.id}-history"]
@@ -150,9 +160,11 @@ def forget_session(args):
         blocked.flush()
         os.fsync(blocked.fileno())
     remove_conclusions(order)
-    for session in active:
-        request("DELETE", f"/sessions/{session}")
-    print(f"Honcho accepted the deletion of {len(active)} session(s) and queued their message cleanup.")
+    # The context probe also answers for a session that was never created, so a 404 here
+    # only means there was nothing to delete (usually the -history companion).
+    deleted = [session for session in active if delete_session(session)]
+    print(f"Removed {len(order)} conclusion(s). Honcho accepted the deletion of "
+          f"{len(deleted)} session(s) and queued their message cleanup.")
     refresh_cards(affected.values())
 
 def main():
