@@ -18,6 +18,7 @@ RULES_TTL = 60
 MAX_RULES = 12
 RULE_WIDTH = 200
 RULES_HEADING = "Standing rules from the user; follow them unless the user asks otherwise in this message:"
+RULES_NOTE_PREFIX = "(Standing rules: "
 _RULES = contextvars.ContextVar("jarvis_pilot_rules", default=())
 _RULE_CACHE = {"at": None, "rules": (), "error": None}
 
@@ -70,3 +71,25 @@ async def load_rules(call, token, review_key):
 def rules_text():
     rules = _RULES.get()
     return RULES_HEADING + "\n" + "\n".join(f"- {rule}" for rule in rules) if rules else ""
+
+
+def add_rules_note(message):
+    """Repeat the rules briefly after the latest user message; measured to keep the address and drop offers."""
+    rules, content = _RULES.get(), message.get("content")
+    if not rules or message.get("role") != "user" or not isinstance(content, str) or RULES_NOTE_PREFIX in content:
+        return False
+    message["content"] = f"{content}\n\n{RULES_NOTE_PREFIX}{' '.join(rules)})"
+    return True
+
+
+async def load_pilot_rules(user, metadata, model):
+    """Load the owner's rules for a Pilot turn in the owner's chat; any other turn gets none."""
+    _RULES.set(())
+    pilot = globals().get("PILOT_MODEL", "jarvis-personaforge-pilot")
+    scope, call = globals().get("_scope"), globals().get("_call")
+    if metadata.get("model_id") != pilot or not (scope and call):
+        return ()
+    found = await scope(user, metadata, model, model_id=pilot)
+    if found is None:
+        return ()
+    return await load_rules(call, found[0], found[4])

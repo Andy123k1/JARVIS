@@ -33,6 +33,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_webui",
     "integrations.personaforge_ingest",
     "integrations.personaforge_expression",
+    "integrations.personaforge_preferences",
 }
 
 
@@ -67,13 +68,14 @@ def build_bundle(checkout):
         ("JARVIS regeneration", integrations / "personaforge_webui.py", "Regeneration = Filter"),
         ("JARVIS style rendering", integrations / "personaforge_runtime.py", ""),
         ("JARVIS mood and expression", integrations / "personaforge_expression.py", ""),
+        ("JARVIS standing rules", integrations / "personaforge_preferences.py", ""),
         ("JARVIS turn-specific delivery", integrations / "personaforge_delivery.py", ""),
         ("JARVIS memory gate", integrations / "personaforge_ingest.py", ""),
         ("JARVIS pilot filter", integrations / "personaforge_preset.py", "PersonaForgePilot = Filter"),
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.3.2\n"""',
+        'version: 0.3.3\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -424,6 +426,37 @@ def build_032_update():
     return render_update(config, "personaforge_032_update.js.in")
 
 
+PATCH_033_WRAPPER = """
+_PilotBefore033 = Filter
+
+
+class Filter(_PilotBefore033):
+    async def inlet(self, body, __user__, __metadata__, __model__, __request__=None):
+        try:
+            await load_pilot_rules(__user__, __metadata__, __model__)
+        except Exception:  # Standing rules never block a reply.
+            _RULES.set(())
+        return await super().inlet(body, __user__, __metadata__, __model__, __request__)
+"""
+
+
+def build_033_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.3.3\nimport asyncio\nimport contextvars\nimport hmac\nimport re\nimport time",
+        module_source(integrations / "personaforge_preferences.py"),
+        *top_level(integrations / "personaforge_delivery.py", "_deliver", "_log_delivery"),
+        PATCH_033_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.3.2", "async def _deliver(", "def _log_delivery(", "def reading_for_intent(",
+        "def add_mood_note(", "PILOT_MODEL = ", "class Filter("]}
+    return render_update(config, "personaforge_033_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -439,6 +472,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-033", action="store_true",
+                        help="Upgrade an installed 0.3.2 Pilot to 0.3.3 with the owner's standing rules")
     update.add_argument("--update-to-032", action="store_true",
                         help="Upgrade an installed 0.3.1 Pilot to 0.3.2: no fix advice for uncertain casual frustration")
     update.add_argument("--update-to-031", action="store_true",
@@ -490,6 +525,8 @@ def main():
         output = build_031_update()
     elif args.update_to_032:
         output = build_032_update()
+    elif args.update_to_033:
+        output = build_033_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

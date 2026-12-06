@@ -12,6 +12,7 @@ from integrations.honcho_memory import Filter as HonchoMemory
 from integrations.personaforge_bridge import format_evidence, reset_earlier_ideas, select_evidence
 from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality
 from integrations.personaforge_ingest import schedule_ingest
+from integrations.personaforge_preferences import load_pilot_rules
 from integrations.personaforge_runtime import PROFILE, load_personality
 from integrations.personaforge_webui import PILOT_MODEL, Filter as Regeneration
 
@@ -48,6 +49,7 @@ class Filter:
 
     async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
         body = own_system_prompt(body, __metadata__, __model__)
+        await load_pilot_rules(__user__, __metadata__, __model__)
         body = await self._with_memory(body, __user__, __metadata__, __model__)
         body = await apply_pilot_delivery(body, __metadata__, __model__, __request__, self.personality, self.compact)
         if self.valves.memory_gate and __metadata__.get("model_id") == PILOT_MODEL:

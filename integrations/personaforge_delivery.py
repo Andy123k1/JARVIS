@@ -15,6 +15,7 @@ from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_c
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
+from integrations.personaforge_preferences import _RULE_CACHE, _RULES, add_rules_note, rules_text
 from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
@@ -232,8 +233,11 @@ async def _deliver(body, metadata, model, request, personality, compact):
             cue = COMPACT_DELIVERY[intent]
             if intent == "casual" and mood_cue and (expression or {}).get("mood") in GUARDED_MOODS:
                 cue = GUARDED_CASUAL
-            first["content"] = first["content"].replace(personality, f"{compact}\n\n{cue}", 1)
+            rules = rules_text()
+            first["content"] = first["content"].replace(
+                personality, f"{compact}\n\n{cue}" + (f"\n{rules}" if rules else ""), 1)
             add_late_note(last, intent, mood_cue, cue)
+            add_rules_note(last)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
@@ -244,6 +248,10 @@ async def _deliver(body, metadata, model, request, personality, compact):
             add_mood_note(messages[-1], f"{mood_cue} {GUARDED_CLOSING} {ADDRESS}")
     if reasons == ["intent=ideas"] and (points := earlier_ideas()):
         guidance += "\n" + ideas_regeneration_note(points)
+    if rules := rules_text():
+        guidance += "\n" + rules
+        if messages:
+            add_rules_note(messages[-1])
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
@@ -262,6 +270,7 @@ def _log_delivery(body, metadata, path, reasons, started):
         "mood": (note.get("reading") or {}).get("mood"), "mood_confidence": (note.get("reading") or {}).get("confidence"),
         "openness": (note.get("reading") or {}).get("openness"), "mood_ms": note.get("mood_ms"),
         "mood_error": note.get("mood_error"), "expression": note.get("expression"),
+        "rules": len(_RULES.get()), "rules_error": _RULE_CACHE.get("error"),
         "system_messages": sum(
             1 for message in messages if isinstance(message, dict) and message.get("role") == "system"),
         "system_chars": len(system), "filter_ms": round((time.monotonic() - started) * 1000),
