@@ -3,9 +3,9 @@
 Read-only. Loads the installed Pilot with Open WebUI imports stubbed and, on
 fictional messages, tests: (1) whether the mood call extended with a
 feedback field tells corrections and praise of JARVIS's behaviour apart from
-ordinary requests, without hurting the mood reading; (2) the rule editor,
-which sees the standing rules and chooses to add, replace or remove rules,
-or treats the message as a one-off or not a rule; (3) whether a reply to
+ordinary requests, without hurting the mood reading; (2) the rule editing
+steps: the kind of feedback, the drafted rule, the standing rules it would
+replace, or the rules to remove; (3) whether a reply to
 a rule proposal approves, declines, amends or is unclear. Set JARVIS_MODEL
 to try another Ollama model. Nothing is written.
 """
@@ -34,25 +34,37 @@ RULES = [
     " once, plainly, then follow the user's decision.",
     "Use British spelling and avoid exclamation marks.",
 ]
-EDITOR_PROMPT = (
-    "You maintain JARVIS's standing rules, numbered below. Read the user's"
-    " latest message, with JARVIS's previous reply as context, and choose one"
-    " action. add: new lasting feedback about how JARVIS behaves that no rule"
-    " covers. replace: lasting feedback that contradicts or changes numbered"
-    " rules; list their numbers. remove: the user wants numbered rules dropped"
-    " with nothing in their place; list their numbers. one_off: feedback meant"
-    " only for this time or this conversation. not_a_rule: anything that is"
-    " not feedback about JARVIS's behaviour, including questions, jokes,"
-    " thanks and requests about tasks. For add and replace, write the new rule"
-    " in the imperative, under 15 words, keeping only the scope the user"
-    " stated. Otherwise leave rule empty.")
-EDITOR_SCHEMA = {"type": "object", "additionalProperties": False,
-                 "required": ["action", "rule", "targets"],
-                 "properties": {
-                     "action": {"type": "string", "enum": [
-                         "add", "replace", "remove", "one_off", "not_a_rule"]},
-                     "rule": {"type": "string"},
-                     "targets": {"type": "array", "items": {"type": "integer"}}}}
+ACTION_PROMPT = (
+    "The user's latest message was flagged as possible feedback about how"
+    " JARVIS behaves; JARVIS's standing rules are numbered below. Choose one."
+    " change: the user wants JARVIS to behave differently from now on, either"
+    " a new habit or a change to how it already behaves. remove: the user"
+    " wants a standing rule dropped or relaxed so JARVIS may go back to"
+    " something. one_off: only this time or this conversation. not_a_rule: not"
+    " really feedback about JARVIS's behaviour, for example a question, a joke,"
+    " thanks or a request about a task.")
+ACTION_SCHEMA = {"type": "object", "additionalProperties": False,
+                 "required": ["action"],
+                 "properties": {"action": {"type": "string", "enum": [
+                     "change", "remove", "one_off", "not_a_rule"]}}}
+DRAFT_PROMPT = (
+    "Write the user's feedback about JARVIS as one standing rule for JARVIS, in"
+    " the imperative, under 15 words. Keep only the scope the user stated and"
+    " add no conditions they did not mention.")
+DRAFT_SCHEMA = {"type": "object", "additionalProperties": False,
+                "required": ["rule"], "properties": {"rule": {"type": "string"}}}
+CONFLICT_PROMPT = (
+    "JARVIS's standing rules are numbered below, followed by a proposed new"
+    " rule. List the numbers of the standing rules that the new rule"
+    " contradicts or would replace. Return an empty list when the new rule"
+    " only adds something they do not cover.")
+TARGET_PROMPT = (
+    "JARVIS's standing rules are numbered below. List the numbers of the rules"
+    " that the user's latest message asks to drop or relax.")
+TARGET_SCHEMA = {"type": "object", "additionalProperties": False,
+                 "required": ["targets"],
+                 "properties": {"targets": {"type": "array",
+                                            "items": {"type": "integer"}}}}
 APPROVAL_PROMPT = (
     "JARVIS asked whether to keep a proposed standing rule. Classify the"
     " user's reply. approve: a clear yes. decline: a clear no. amend: they want"
@@ -176,18 +188,30 @@ def main():
         print(f"F|{'ok' if ok else 'WRONG'}|{reading.get('feedback')}|"
               f"{reading.get('mood')}/{reading.get('confidence')}| {user}")
     numbered = "\n".join(f"{n}. {rule}" for n, rule in enumerate(RULES, 1))
+    rules_block = "\n\nStanding rules:\n" + numbered
     edits_ok, invented = 0, []
-    for jarvis, user, action, targets in EDITS:
-        edit, _ = ask(EDITOR_PROMPT + "\n\nStanding rules:\n" + numbered,
-                      EDITOR_SCHEMA, framed(jarvis, user), predict=64)
-        ok = (edit.get("action") == action
-              and sorted(edit.get("targets") or []) == targets)
+    for jarvis, user, expected, expected_targets in EDITS:
+        context = framed(jarvis, user)
+        step, _ = ask(ACTION_PROMPT + rules_block, ACTION_SCHEMA, context, predict=16)
+        action, rule, targets = step.get("action"), "", []
+        if action == "change":
+            rule = str(ask(DRAFT_PROMPT, DRAFT_SCHEMA, context, predict=48)[0]
+                       .get("rule") or "")
+            found, _ = ask(CONFLICT_PROMPT + rules_block, TARGET_SCHEMA,
+                           f"Proposed new rule: {rule}", predict=24)
+            targets = sorted(n for n in found.get("targets") or []
+                             if 1 <= n <= len(RULES))
+            action = "replace" if targets else "add"
+        elif action == "remove":
+            found, _ = ask(TARGET_PROMPT + rules_block, TARGET_SCHEMA, context,
+                           predict=24)
+            targets = sorted(n for n in found.get("targets") or []
+                             if 1 <= n <= len(RULES))
+        ok = action == expected and targets == expected_targets
         edits_ok += ok
-        rule = str(edit.get("rule") or "")
         if "troubleshoot" in rule.lower() and "troubleshoot" not in user.lower():
             invented.append(user[:40])
-        print(f"E|{'ok' if ok else 'WRONG'}|{edit.get('action')}|"
-              f"{edit.get('targets')}| {user} -> {rule}")
+        print(f"E|{'ok' if ok else 'WRONG'}|{action}|{targets}| {user} -> {rule}")
     approvals = 0
     for user, expected in APPROVALS:
         answer, _ = ask(APPROVAL_PROMPT, APPROVAL_SCHEMA, framed(PROPOSAL, user),
