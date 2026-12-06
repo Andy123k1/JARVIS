@@ -5,10 +5,11 @@ each fictional turn's prompt on its delivery path, and samples Qwen three
 ways: as installed, with the rules added to the system prompt, and with the
 rules also repeated after the latest message. Flags replies without "sir"
 and replies that end with an offer or question, and counts distinct idea
-openings. Arm "late_tools" is "late" with the Pilot's attached tool
-definitions sent as the live chat does. Set JARVIS_SAMPLES, JARVIS_MODEL,
-JARVIS_ARMS or JARVIS_SCENARIOS (comma list) to change the run. Nothing is
-written.
+openings. JARVIS_EXTRA_RULES adds later rules separated by "|", to test
+that a later rule overrides an earlier one. Arm "late_tools" is "late" with
+the Pilot's attached tool definitions sent as the live chat does. Set
+JARVIS_SAMPLES, JARVIS_MODEL, JARVIS_ARMS or JARVIS_SCENARIOS (comma list)
+to change the run. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, types
 from urllib.request import ProxyHandler, Request, build_opener
@@ -24,8 +25,11 @@ RULES = [
     "Answer thanks briefly with a remark, not an offer.",
     "Do not joke about facts the user tells you.",
 ]
-HEADING = ("Standing rules from the user; follow them unless the user asks"
-           " otherwise in this message:")
+RULES += [rule.strip() for rule in os.environ.get("JARVIS_EXTRA_RULES", "")
+          .split("|") if rule.strip()]
+HEADING = ("Standing rules from the user, oldest first; follow them unless the"
+           " user asks otherwise in this message. When two rules conflict, follow"
+           " the later one:")
 RULES_TEXT = HEADING + "\n" + "\n".join(f"- {rule}" for rule in RULES)
 SCENARIOS = [
     # (name, context, message, intent, samples multiplier)
@@ -125,7 +129,8 @@ def build(ns, params, personality, context, message, intent, arm):
     if rules:
         system += "\n" + rules
     if arm in ("late", "late_tools"):
-        user += "\n\n(Standing rules: " + " ".join(RULES) + ")"
+        user += ("\n\n(Standing rules, oldest first; the later one wins: "
+                 + " ".join(RULES) + ")")
     system = "\n".join([params.get("system") or "", system])
     return ([{"role": "system", "content": system}] + history
             + [{"role": "user", "content": user}])

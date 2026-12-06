@@ -3,9 +3,9 @@
 Read-only. Loads the installed Pilot with Open WebUI imports stubbed and, on
 fictional messages, tests: (1) whether the mood call extended with a
 feedback field tells corrections and praise of JARVIS's behaviour apart from
-ordinary requests, without hurting the mood reading; (2) the rule editing
-steps: the kind of feedback, the drafted rule, the standing rules it would
-replace, or the rules to remove; (3) whether a reply to
+ordinary requests, without hurting the mood reading; (2) the rule wording
+drafted for each correction, including ones that change or drop an
+existing rule; (3) whether a reply to
 a rule proposal approves, declines, amends or is unclear. Set JARVIS_MODEL
 to try another Ollama model. Nothing is written.
 """
@@ -49,8 +49,8 @@ ACTION_SCHEMA = {"type": "object", "additionalProperties": False,
                      "change", "remove", "one_off", "not_a_rule"]}}}
 DRAFT_PROMPT = (
     "Write the user's feedback about JARVIS as one standing rule for JARVIS, in"
-    " the imperative, under 15 words. Keep only the scope the user stated and"
-    " add no conditions they did not mention.")
+    " the imperative, under 15 words. Keep only what the user said: add no"
+    " conditions, reasons or alternatives they did not mention.")
 DRAFT_SCHEMA = {"type": "object", "additionalProperties": False,
                 "required": ["rule"], "properties": {"rule": {"type": "string"}}}
 CONFLICT_PROMPT = (
@@ -187,31 +187,15 @@ def main():
             false_alarms.append(user[:40])
         print(f"F|{'ok' if ok else 'WRONG'}|{reading.get('feedback')}|"
               f"{reading.get('mood')}/{reading.get('confidence')}| {user}")
-    numbered = "\n".join(f"{n}. {rule}" for n, rule in enumerate(RULES, 1))
-    rules_block = "\n\nStanding rules:\n" + numbered
     edits_ok, invented = 0, []
-    for jarvis, user, expected, expected_targets in EDITS:
-        context = framed(jarvis, user)
-        step, _ = ask(ACTION_PROMPT + rules_block, ACTION_SCHEMA, context, predict=16)
-        action, rule, targets = step.get("action"), "", []
-        if action == "change":
-            rule = str(ask(DRAFT_PROMPT, DRAFT_SCHEMA, context, predict=48)[0]
-                       .get("rule") or "")
-            found, _ = ask(CONFLICT_PROMPT + rules_block, TARGET_SCHEMA,
-                           f"Proposed new rule: {rule}", predict=24)
-            targets = sorted(n for n in found.get("targets") or []
-                             if 1 <= n <= len(RULES))
-            action = "replace" if targets else "add"
-        elif action == "remove":
-            found, _ = ask(TARGET_PROMPT + rules_block, TARGET_SCHEMA, context,
-                           predict=24)
-            targets = sorted(n for n in found.get("targets") or []
-                             if 1 <= n <= len(RULES))
-        ok = action == expected and targets == expected_targets
-        edits_ok += ok
+    for jarvis, user, expected, _ in EDITS:
+        if expected in ("one_off", "not_a_rule"):
+            continue
+        rule = str(ask(DRAFT_PROMPT, DRAFT_SCHEMA, framed(jarvis, user),
+                       predict=48)[0].get("rule") or "")
         if "troubleshoot" in rule.lower() and "troubleshoot" not in user.lower():
             invented.append(user[:40])
-        print(f"E|{'ok' if ok else 'WRONG'}|{action}|{targets}| {user} -> {rule}")
+        print(f"D|{expected}| {user} -> {rule}")
     approvals = 0
     for user, expected in APPROVALS:
         answer, _ = ask(APPROVAL_PROMPT, APPROVAL_SCHEMA, framed(PROPOSAL, user),
@@ -222,7 +206,6 @@ def main():
     print("Summary", json.dumps({
         "feedback_correct": f"{right}/{len(FEEDBACK)}",
         "false_alarms": false_alarms,
-        "edit_correct": f"{edits_ok}/{len(EDITS)}",
         "invented_scope": invented,
         "approval_correct": f"{approvals}/{len(APPROVALS)}",
         "mood_call_ms_avg": round(sum(times) / len(times))}))
