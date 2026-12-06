@@ -30,6 +30,11 @@ PROJECT_CHECKPOINTS = (
     "When asked where a project left off or what comes next, look up the checkpoint using its exact saved project key. "
     "Ask for the key if needed. Report the checkpoint or lookup error. Offer an update when the user reports a completed milestone and next step."
 )
+# Measured on the live model: ideas replies ended with an offer 5/5 without this rule, 2/5 with it.
+ORDINARY_CLOSING = (
+    "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
+    "must decide something before you can continue, such as approving a checkpoint update."
+)
 INTENT_PROMPT = (
     "Classify the latest user message. Return one intent only. "
     "urgent: an immediate hazard that needs action now. "
@@ -142,7 +147,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
-    body["messages"] = add_or_update_system_message(PROJECT_CHECKPOINTS, messages)
+    body["messages"] = add_or_update_system_message(f"{PROJECT_CHECKPOINTS}\n{ORDINARY_CLOSING}", messages)
     return body, "ordinary", reasons
 
 

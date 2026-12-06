@@ -60,6 +60,12 @@ Pilot 0.1.7 logs one metadata-only line per Pilot request with the delivery path
 pct exec 107 -- docker logs --since 10m open-webui 2>&1 | grep 'JARVIS Pilot delivery'
 ```
 
+The diversity probe loads the installed Pilot with Open WebUI imports stubbed, rebuilds its real prompt paths and compares sampling or prompt arms across fictional prompt families in fresh chats, with a fictional recall check. Pilot 0.1.8 adds the measured closing rule to ordinary replies; generate it with `--update-to-018`.
+
+```bash
+pct exec 107 -- docker exec -i -e JARVIS_SAMPLES=5 -e VERBOSE=1 open-webui python3 -B - < benchmarks/personaforge_diversity_probe.py
+```
+
 ## Read-only resource baseline
 
 On CachyOS, run `python3 benchmarks/desktop_resources.py http://192.168.68.84:11434` using the Ollama address currently configured in Open WebUI. Let the first ten seconds run idle. Send one ordinary typed JARVIS message and note when it was sent. After playback, try a normal hands-free turn and note its timing. Run the watcher longer with `--seconds` if the reported peak takes longer to reproduce. The watcher uses only read-only API routes and does not submit prompts, load models, or change settings.
