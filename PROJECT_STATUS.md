@@ -523,9 +523,11 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 - Rule reply probe on 0.4.5 (4 samples per arm, fictional turns). Offer on the ordinary path: installed 2 of 4 clean, candidate (must use "standing rule", rule in curly quotes) 4 of 4. Offer on the casual compact path: 1 of 4 for both, as the casual style's humour crowded out the question (riffs, its own joke question, or "I shall abide by your standing rule"). Decline after a clear offer: installed 2 of 4 (bare "Understood, sir."), candidate ("say only that it was not saved") 4 of 4; after a garbled offer 0 of 4 against 4 of 4. Approval: installed 0 of 4, every reply only the bare rule text without "sir" or a confirmation. The probe gained a plain style for offer turns on the compact path and an approval candidate.
 
+- Second rule reply probe run (6 samples per arm). Casual offer with the candidate wording alone: 2 of 6 clean; with the casual style replaced by "Reply in one or two short, plain sentences": 4 of 6, the other two stating the rule "will be my standing rule" without asking. Approval with "“…” is now saved as a standing rule. Tell the user it is saved, quoting it word for word, in one short sentence that addresses them as sir": 6 of 6. Prepared Pilot 0.4.6: the measured offer, decline and approval wording (rules in curly quotes, replace and remove worded alike), the plain style on compact offer turns, and an outlet fallback: when the finished offer contains no question, the Pilot adds "Shall I keep “…” as a standing rule?" (or the replace or remove question); when it asks without quoting, it adds the proposed wording as before. Offline tests passed on four layouts plus updater, gate and offline pilot tests; the tests also caught an age-check bug in the display store before release.
+
 ## Next action
 
-Run the rule reply probe and install the better-measured cue wording. Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
+Install Pilot 0.4.6 and run a short live check of an offer, a decline, an approval and a removal. Then build the ratings collector, then run the relationship evidence probe. Then build the ratings collector, then run the relationship evidence probe.
 
 ## Session log template (append per session)
 - Date / night / actual labor:

@@ -77,7 +77,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.4.5\n"""',
+        'version: 0.4.6\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -582,6 +582,23 @@ def build_045_update():
     return render_update(config, "personaforge_045_update.js.in")
 
 
+def build_046_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.4.6",
+        *top_level(integrations / "personaforge_feedback.py", "PROPOSE", "DONE", "ASK", "SAME", "CONFIRM",
+                   "OFFER_STYLE", "DECLINED", "display_line", "remember_display", "show_proposal"),
+        *top_level(integrations / "personaforge_delivery.py", "_deliver"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.4.5", "def remember_display(", "def _plain(", "QUESTION = ", "async def _feedback_cue(",
+        "ANSWER_CUE = ", "async def _deliver("]}
+    return render_update(config, "personaforge_046_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -597,6 +614,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-046", action="store_true",
+                        help="Upgrade an installed 0.4.5 Pilot to 0.4.6: probe-measured rule wording, question fallback")
     update.add_argument("--update-to-045", action="store_true",
                         help="Upgrade an installed 0.4.4 Pilot to 0.4.5: a declined rule is named as not saved")
     update.add_argument("--update-to-044", action="store_true",
@@ -680,6 +699,8 @@ def main():
         output = build_044_update()
     elif args.update_to_045:
         output = build_045_update()
+    elif args.update_to_046:
+        output = build_046_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

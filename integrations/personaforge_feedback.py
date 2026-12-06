@@ -48,21 +48,25 @@ REMOVAL = re.compile(r"\b(forget|drop|remove|delete|scrap|get rid of|no longer)\
 STOP = frozenset("""the and for with about rule rules user users jarvis reply replies each once not don dont
 you your that this then when from more any all are was were have has can will would should just again
 also only very really please thanks""".split())
-# The user approves exact wording, so the question must show it; the rest of the question is JARVIS's own.
+# Wording measured with the rule reply probe on the live model (fictional turns): offers 4 of 4 on the ordinary path
+# and 4 of 6 on the casual path with OFFER_STYLE, declines 8 of 8, confirmations 6 of 6. The outlet covers the rest.
 PROPOSE = {
-    "add": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly, in"
-            " your own words, whether to keep it as a standing rule. The question must contain the rule in quotation"
-            " marks, word for word: '{rule}'."),
-    "replace": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask briefly, in"
-                " your own words, whether to replace a standing rule. The question must contain both rules in quotation"
-                " marks, word for word: the old rule '{old}' and the new rule '{rule}'."),
-    "remove": ("The user wants a standing rule dropped. Ask briefly, in your own words, whether to remove it. The"
-               " question must contain the rule in quotation marks, word for word: '{old}'. It is not removed yet."),
+    "add": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask whether to keep"
+            " it as a standing rule for future conversations: use the words 'standing rule' and include the rule in"
+            " quotation marks, word for word: “{rule}”."),
+    "replace": ("The user has just given feedback about how you behave. Follow it in this reply. Then ask whether to"
+                " replace a standing rule: use the words 'standing rule' and include both rules in quotation marks,"
+                " word for word: the old rule “{old}” and the new rule “{rule}”."),
+    "remove": ("The user wants a standing rule dropped. It is not removed yet. Ask whether to remove it: use the words"
+               " 'standing rule' and include the rule in quotation marks, word for word: “{old}”."),
 }
 DONE = {
-    "add": "The standing rule '{rule}' was saved.",
-    "replace": "The standing rule '{old}' was replaced with '{rule}'.",
-    "remove": "The standing rule '{old}' was removed.",
+    "add": ("“{rule}” is now saved as a standing rule. Tell the user it is saved, quoting it word for word, in one"
+            " short sentence that addresses them as sir."),
+    "replace": ("“{rule}” is now saved as a standing rule in place of “{old}”. Tell the user, quoting both word for"
+                " word, in one short sentence that addresses them as sir."),
+    "remove": ("“{old}” is no longer a standing rule. Tell the user it is removed, quoting it word for word, in one"
+               " short sentence that addresses them as sir."),
 }
 # The answer is read against the question as the probe framed it, whatever wording JARVIS used.
 QUESTION = {
@@ -70,22 +74,28 @@ QUESTION = {
     "replace": "Shall I replace the standing rule '{old}' with '{rule}'?",
     "remove": "Shall I remove the standing rule '{old}'?",
 }
-SAME = ("The user asked to change the proposed rule, but the rule already covers that. Say so briefly in your own"
-        " words, then ask again whether to keep it. The question must contain the rule in quotation marks, word for"
-        " word: '{rule}'.")
-CONFIRM = " Confirm this in one short sentence that quotes the rule word for word, and do not ask about it again."
+# Shown under the reply when JARVIS asked no question at all.
+ASK = {
+    "add": "Shall I keep “{rule}” as a standing rule?",
+    "replace": "Shall I replace the standing rule “{old}” with “{rule}”?",
+    "remove": "Shall I remove the standing rule “{old}”?",
+}
+SAME = ("The user asked to change the proposed rule, but the rule already covers that. Say so briefly, then ask again"
+        " whether to keep it as a standing rule: use the words 'standing rule' and include the rule in quotation"
+        " marks, word for word: “{rule}”.")
+CONFIRM = ""
+# Replaces the casual style on an offer turn, where its humour crowded out the question.
+OFFER_STYLE = "Reply in one or two short, plain sentences."
 ANSWER_STAGES = ("approve", "decline", "amend")
 NOT_FOUND = ("The user asked to drop a standing rule, but none of the standing rules matches. Say plainly that"
              " no standing rule matched, so nothing was removed.")
 FAILED = "Changing the standing rules failed, so nothing changed. Say so plainly in one sentence."
 # Named explicitly: "nothing changed" alone was read as the rule staying in effect.
 DECLINED = {
-    "add": "The user said no, so '{rule}' was not saved and is not a standing rule. Acknowledge that in a few plain"
-           " words without asking again.",
-    "replace": "The user said no, so '{old}' stays a standing rule and '{rule}' was not saved. Acknowledge that in a"
-               " few plain words without asking again.",
-    "remove": "The user said no, so '{old}' stays a standing rule. Acknowledge that in a few plain words without"
-              " asking again.",
+    "add": "The user answered no: “{rule}” is not kept as a standing rule and was not saved. Say only that, in a few plain words.",
+    "replace": ("The user answered no: “{old}” stays a standing rule and “{rule}” was not saved. Say only that, in a few"
+                " plain words."),
+    "remove": "The user answered no: “{old}” stays a standing rule and was not removed. Say only that, in a few plain words.",
 }
 ANSWER_CUE = "Reply in one short, plain sentence."
 
@@ -223,10 +233,12 @@ def rule_turn(chat_id, latest):
 def display_line(proposal):
     """The exact wording under JARVIS's question, so the owner approves text they can see."""
     if proposal["kind"] == "replace":
-        return f"Current rule: “{proposal['old']}”\nProposed rule: “{proposal['rule']}”", (proposal["old"], proposal["rule"])
-    if proposal["kind"] == "remove":
-        return f"Rule to remove: “{proposal['old']}”", (proposal["old"],)
-    return f"Proposed rule: “{proposal['rule']}”", (proposal["rule"],)
+        line, quoted = f"Current rule: “{proposal['old']}”\nProposed rule: “{proposal['rule']}”", (proposal["old"], proposal["rule"])
+    elif proposal["kind"] == "remove":
+        line, quoted = f"Rule to remove: “{proposal['old']}”", (proposal["old"],)
+    else:
+        line, quoted = f"Proposed rule: “{proposal['rule']}”", (proposal["rule"],)
+    return line, quoted, ASK[proposal["kind"]].format(**proposal)
 
 
 def remember_display(message_id, chat_id):
@@ -234,7 +246,7 @@ def remember_display(message_id, chat_id):
     if not proposal or not isinstance(message_id, str):
         return
     now = time.monotonic()
-    for key in [key for key, value in _DISPLAYS.items() if now - value[2] > PROPOSAL_TTL]:
+    for key in [key for key, value in _DISPLAYS.items() if now - value[-1] > PROPOSAL_TTL]:
         _DISPLAYS.pop(key, None)
     _DISPLAYS[message_id] = (*display_line(proposal), now)
 
@@ -249,8 +261,10 @@ def show_proposal(body):
     content = reply.get("content")
     if not entry or not isinstance(content, str):
         return body
-    line, quoted, _ = entry
-    if all(_plain(text) in _plain(content) for text in quoted):
+    line, quoted, question, _ = entry
+    if "?" not in content:  # No question was asked: ask it, with the exact wording.
+        line = question
+    elif all(_plain(text) in _plain(content) for text in quoted):
         return body
     addition = f"\n\n{line}"
     reply["content"] = content.rstrip() + addition
