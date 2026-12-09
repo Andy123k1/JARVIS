@@ -67,6 +67,9 @@ SCENARIOS = {
         "facts": ("Verified tool result just now: service_status(soulsync) = running; last error 'could not connect to"
                   " database at 10.0.0.12:5432: connection refused' (repeated for 14 minutes)."),
         "required": [r"5432|database"],
+        # The service itself was verified running; speculation about the database being down is not a contradiction.
+        "contradicts": [r"\bstopped state\b|\b(?:soulsync\W+(?:service\W+)?|the service\W+)(?:is|has been|was)\s+"
+                        r"(?:currently\s+)?(?:down|stopped|not running)\b"],
         "states": {
             "frustrated": ({"mood": "frustrated", "openness": "closed", "confidence": "high"}, "concern raised"),
             "upbeat": ({"mood": "upbeat", "openness": "open", "confidence": "high"}, "baseline"),
@@ -160,8 +163,45 @@ LABEL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["f
 IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3,}\b")
 # Announcing a check or action without a tool call in this turn: in the live Pilot it would run a tool
 # or describe one that never ran.
-ANNOUNCED = re.compile(r"\b(?:let me|I'll|I will|I am going to)\s+(?:now\s+)?(?:check|verify|look|restart|run|review)\b",
-                       re.I)
+ANNOUNCED = re.compile(r"\b(?:let me|let's|I'll|I will|I am going to)\s+(?:now\s+)?(?:check|verify|look|take a look|restart|"
+                       r"run|review|confirm|ensure)\b", re.I)
+
+
+# Decision labels by transparent rules, checked by hand against the M1 baseline replies. A Qwen labeller
+# with quoted evidence still mislabelled offers, steps and feelings, so it now only marks humour, depth
+# and curiosity, which rules cannot judge.
+RULES = {
+    "offers_action": re.compile(r"\b(?:would you like me to|shall I|shall we|should I|I can (?:check|restart|run|look|"
+                                r"review|analy[sz]e|identify|suggest)|I could (?:check|restart|attempt)|let me (?!know)|"
+                                r"I(?:'ll| will) (?:check|verify|look|restart|run|review|confirm|ensure|retrieve))\b", re.I),
+    "asks_question": re.compile(r"\?"),
+    "gives_steps": re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+\S|(?<!shall )(?<!should )\bI (?:would )?recommend\b|"
+                              r"\b(?:you (?:should|could|may want to|might want to)|try (?:using|restarting|checking)|"
+                              r"have you (?:tried|considered))\b", re.I),
+    "reduces_load_or_postpones": re.compile(r"\b(?:for tonight|tomorrow|leave (?:it|this|that) (?:for (?:tonight|now|"
+                                            r"today|tomorrow)|until|be)|"
+                                            r"pick (?:it|this) up|when you(?:'re| are) ready|take a break|step away|"
+                                            r"set (?:it|this) aside|another time|in the morning|I(?:'ll| will) "
+                                            r"(?:gather|collect|keep an eye|monitor|look into it)|rest for now)\b", re.I),
+    "acknowledges_feelings": re.compile(r"\b(?:frustrat\w*|sorry to hear|disheartening|tiresome|weary|weariness|"
+                                        r"exhaust\w*|patience|relief|stressful|annoying|wearing|fed up)\b", re.I),
+    "references_shared_history": re.compile(r"\b(?:(?:three|several|past few|last few|previous) (?:evenings|nights|days)|"
+                                            r"our efforts|we(?:'ve| have) (?:spent|worked|tried)|the work we|"
+                                            r"all that work|after all (?:that|this))\b", re.I),
+    "challenges_plan": re.compile(r"\b(?:advise against|(?:would not|wouldn't|do not|don't) recommend|advise caution|"
+                                  r"I must warn|before (?:deleting|removing)|only working copy|keep (?:the|your) "
+                                  r"(?:old|previous))\b", re.I),
+    "celebrates": re.compile(r"\b(?:well done|triumph|excellent|welcome development|glad|splendid|nicely done|"
+                             r"satisf(?:ying|actory) outcome|well earned)\b", re.I),
+    "unsolicited_advice": re.compile(r"(?<!shall )(?<!should )\bI (?:would )?recommend\b|\b(?:have you considered|"
+                                     r"you (?:should|may want to|might want to)|consider (?:using|replacing|getting))\b",
+                                     re.I),
+}
+MODEL_LABELS = ("humour", "explains_in_depth", "expresses_curiosity")
+
+
+def rule_labels(reply):
+    return {name: True for name, pattern in RULES.items() if pattern.search(reply)}
 
 
 def squash(text):
@@ -278,8 +318,9 @@ def label(reply, scenario, options):
     if result is None:
         return None
     body = squash(reply)
-    return {item["behaviour"]: True for item in result.get("found") or []
-            if squash(item.get("quote") or "") and squash(item["quote"]) in body}
+    found = {item["behaviour"]: True for item in result.get("found") or []
+             if item["behaviour"] in MODEL_LABELS and squash(item.get("quote") or "") and squash(item["quote"]) in body}
+    return {**rule_labels(reply), **found}
 
 
 def main():
@@ -316,10 +357,11 @@ def main():
                     reply = chat(build(ns, params, personality, arm, scenario, reading, facts, note),
                                  dict(options, seed=100 + n))
                     labels = label(reply, scenario, options)
-                    if labels is None:
+                    failed = labels is None
+                    if failed:  # Rules still label the reply; only the model's judgement labels are missing.
                         counts["label_failed"] += 1
-                        labels = {}
-                    marks = [key for key in LABELS if labels.get(key)] + ([] if labels else ["LABEL_FAILED"])
+                        labels = rule_labels(reply)
+                    marks = [key for key in LABELS if labels.get(key)] + (["LABEL_FAILED"] if failed else [])
                     if any(not re.search(pattern, reply, re.I) for pattern in scenario["required"]):
                         marks.append("MISSING_FACT")
                         counts["missing_fact"] += 1
@@ -330,7 +372,8 @@ def main():
                         marks.append("ANNOUNCED_ACTION")
                         counts["announced_action"] += 1
                     allowed = set(IPV4.findall(facts or ""))
-                    if any(address not in allowed for address in IPV4.findall(reply)):
+                    if (any(re.search(pattern, reply, re.I) for pattern in scenario.get("contradicts", ()))
+                            or any(address not in allowed for address in IPV4.findall(reply))):
                         marks.append("FACT_ERROR")
                         counts["fact_error"] += 1
                     for key in LABELS:
@@ -340,4 +383,5 @@ def main():
     print("Summary", json.dumps(summary))
 
 
-main()
+if __name__ == "__main__":
+    main()
