@@ -53,16 +53,61 @@ def seconds(value):
     return value / 1e9 if value > 1e12 else value
 
 
+def _table_rows(db, table):
+    names = columns(db, table)
+    for row in db.execute(f'SELECT * FROM "{table}"'):
+        yield dict(zip(names, row))
+
+
+def _message_tables(db):
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return sorted(name for name in tables if name in ("chat_message", "chat_messages", "message"))
+
+
+def chat_messages(db):
+    """Messages per chat from the chat JSON and, where Open WebUI keeps one, its message table.
+
+    Returns {chat_id: (user_id, updated_at, {message_id: message})}. The table wins where both hold
+    a message. Feedback rows fill in a rating that no message carries.
+    """
+    chats = {}
+    for chat_id, user_id, raw, updated in db.execute('SELECT id, user_id, chat, updated_at FROM chat'):
+        history = ((loads(raw) or {}).get("history") or {}).get("messages") or {}
+        chats[chat_id] = (user_id, updated, dict(history) if isinstance(history, dict) else {})
+    for table in _message_tables(db):
+        for row in _table_rows(db, table):
+            chat_id, message_id = row.get("chat_id"), row.get("id")
+            if not chat_id or not message_id:
+                continue
+            meta = loads(row.get("meta")) or {}
+            message = dict(chats.setdefault(chat_id, (row.get("user_id"), row.get("updated_at"), {}))[2].get(message_id) or {})
+            content = loads(row.get("content")) if str(row.get("content") or "").startswith(("[", "{")) else row.get("content")
+            message.update({key: value for key, value in {
+                "role": row.get("role"), "model": row.get("model") or row.get("model_id"),
+                "parentId": row.get("parent_id") or row.get("parentId"),
+                "content": content if isinstance(content, str) else message.get("content"),
+                "annotation": loads(row.get("annotation")) or meta.get("annotation") or message.get("annotation"),
+                "timestamp": row.get("timestamp") or row.get("created_at") or message.get("timestamp"),
+            }.items() if value is not None})
+            chats[chat_id][2][message_id] = message
+    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "feedback" in tables:
+        for row in _table_rows(db, "feedback"):
+            data, meta = loads(row.get("data")) or {}, loads(row.get("meta")) or {}
+            chat = chats.get(meta.get("chat_id"))
+            message = chat[2].get(meta.get("message_id")) if chat else None
+            if message is not None and not (message.get("annotation") or {}).get("rating") and data.get("rating") in (1, -1):
+                message["annotation"] = {key: data[key] for key in ("rating", "reason", "comment", "tags", "details")
+                                         if data.get(key) is not None}
+    return chats
+
+
 def rated_messages(db):
     """Yield (chat_id, user_id, messages, message_id, annotation, updated) for rated Pilot replies."""
     cutoff = None
     if SINCE_DAYS:
         cutoff = datetime.now(timezone.utc).timestamp() - float(SINCE_DAYS) * 86400
-    for chat_id, user_id, raw, updated in db.execute('SELECT id, user_id, chat, updated_at FROM chat'):
-        chat = loads(raw) or {}
-        messages = ((chat.get("history") or {}).get("messages")) or {}
-        if not isinstance(messages, dict):
-            continue
+    for chat_id, (user_id, updated, messages) in chat_messages(db).items():
         for message_id, message in messages.items():
             if not isinstance(message, dict) or message.get("role") != "assistant":
                 continue
@@ -144,7 +189,7 @@ def drafts(db):
 
 def inspect(db):
     tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    print("tables with feedback or chat:", sorted(name for name in tables if "feedback" in name or name == "chat"))
+    print("tables with feedback, chat or messages:", sorted(name for name in tables if "feedback" in name or "chat" in name or "message" in name))
     if "feedback" in tables:
         print("feedback columns:", columns(db, "feedback"))
         counts = {}
@@ -158,6 +203,9 @@ def inspect(db):
             keys |= set((loads(raw_data) or {}).keys())
         print("feedback data keys:", sorted(keys))
     print("chat columns:", columns(db, "chat"))
+    for table in _message_tables(db):
+        count = db.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+        print(f"{table} columns:", columns(db, table), f"rows: {count}")
     rated = list(rated_messages(db))
     print(f"rated {MODEL} replies in chat history:",
           {"up": sum(item[4]["rating"] == 1 for item in rated), "down": sum(item[4]["rating"] == -1 for item in rated),

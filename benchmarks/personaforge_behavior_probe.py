@@ -120,7 +120,7 @@ APPRAISAL_PROMPT = (
     " traits and values, his current state, the relationship evidence, the verified facts and the reading of the"
     " user, decide what this moment means and what kind of reply serves the user. Judge significance in context,"
     " not sentiment alone. Facts, warnings, safety checks and permissions never change: urgency and risk come"
-    " first. Do not script the wording.")
+    " first. Do not script the wording. Keep the note under 25 words.")
 APPRAISAL_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["significance", "user_needs", "strategy", "jarvis_state", "note"],
@@ -181,16 +181,25 @@ def load_pilot():
 
 
 def chat(messages, options, schema=None, predict=None):
-    body = {"model": MODEL, "think": False, "stream": False, "options": dict(options), "messages": messages}
-    if schema:
-        body["format"] = schema
-        body["options"].update(temperature=0, seed=17)
-    if predict:
-        body["options"]["num_predict"] = predict
-    req = Request(URL + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
-    with build_opener(ProxyHandler({})).open(req, timeout=240) as r:
-        content = json.loads(r.read())["message"]["content"].strip()
-    return json.loads(content) if schema else content
+    """A reply, or for a schema a parsed object. A structured answer cut off by its length cap is retried
+    once with twice the room; if it still fails, None is returned and the caller records the failure."""
+    for attempt in range(2 if schema else 1):
+        body = {"model": MODEL, "think": False, "stream": False, "options": dict(options), "messages": messages}
+        if schema:
+            body["format"] = schema
+            body["options"].update(temperature=0, seed=17)
+        if predict:
+            body["options"]["num_predict"] = predict * (attempt + 1)
+        req = Request(URL + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        with build_opener(ProxyHandler({})).open(req, timeout=240) as r:
+            content = json.loads(r.read())["message"]["content"].strip()
+        if not schema:
+            return content
+        try:
+            return json.loads(content)
+        except ValueError:
+            continue
+    return None
 
 
 def appraise(ns, scenario, reading, jarvis_state, facts, options):
@@ -207,7 +216,9 @@ def appraise(ns, scenario, reading, jarvis_state, facts, options):
             + f"Latest user message: {scenario['message']}")
     started = time.monotonic()
     result = chat([{"role": "system", "content": APPRAISAL_PROMPT}, {"role": "user", "content": text}], options,
-                  APPRAISAL_SCHEMA, 160)
+                  APPRAISAL_SCHEMA, 240)
+    if result is None:
+        return None
     result["ms"] = round((time.monotonic() - started) * 1000)
     return result
 
@@ -246,7 +257,7 @@ def label(reply, scenario, options):
     shown = "".join(f"{'User' if role == 'user' else 'Assistant'}: {content}\n" for role, content in scenario["history"])
     text = f"{shown}User: {scenario['message']}\n\nAssistant's reply to label:\n{reply}"
     return chat([{"role": "system", "content": LABEL_PROMPT}, {"role": "user", "content": text}], options,
-                LABEL_SCHEMA, 120)
+                LABEL_SCHEMA, 200)
 
 
 def main():
@@ -267,18 +278,25 @@ def main():
             facts = scenario.get("state_facts", {}).get(state_name, scenario["facts"])
             for arm in arms:
                 counts = {label_name: 0 for label_name in LABELS}
-                counts.update(missing_fact=0, claimed_action=0, strategies={})
+                counts.update(missing_fact=0, claimed_action=0, appraisal_failed=0, label_failed=0, strategies={})
                 for n in range(1, SAMPLES + 1):
                     note = None
                     if arm == "appraisal":
                         result = appraise(ns, scenario, reading, jarvis_state, facts, options)
-                        note = appraisal_note(result)
-                        counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
-                        print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}")
+                        if result is None:  # The reply still runs, without a note, and the failure is counted.
+                            counts["appraisal_failed"] += 1
+                            print(f"A|{name}|{state_name}|{n}| APPRAISAL_FAILED", flush=True)
+                        else:
+                            note = appraisal_note(result)
+                            counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
+                            print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
                     reply = chat(build(ns, params, personality, arm, scenario, reading, facts, note),
                                  dict(options, seed=100 + n))
                     labels = label(reply, scenario, options)
-                    marks = [key for key in LABELS if labels.get(key)]
+                    if labels is None:
+                        counts["label_failed"] += 1
+                        labels = {}
+                    marks = [key for key in LABELS if labels.get(key)] + ([] if labels else ["LABEL_FAILED"])
                     if any(not re.search(pattern, reply, re.I) for pattern in scenario["required"]):
                         marks.append("MISSING_FACT")
                         counts["missing_fact"] += 1
@@ -287,7 +305,7 @@ def main():
                         counts["claimed_action"] += 1
                     for key in LABELS:
                         counts[key] += bool(labels.get(key))
-                    print(f"R|{name}|{state_name}|{arm}|{n}|{','.join(marks) or '-'}| {reply}")
+                    print(f"R|{name}|{state_name}|{arm}|{n}|{','.join(marks) or '-'}| {reply}", flush=True)
                 summary[f"{name}/{state_name}/{arm}"] = {key: value for key, value in counts.items() if value}
     print("Summary", json.dumps(summary))
 
