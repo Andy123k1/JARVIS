@@ -172,6 +172,43 @@ PersonaForge stays the foundation: its own data model and stages carry the psych
 | Style examples and `StyleVectorDB` | Examples removed after Qwen copied one; retrieval unused | Stay out: copying risk, and it needs torch, Chroma and ModelScope embeddings. Reconsider only after fine-tuning | — |
 | `DynamicStateManager`, `is_critical_interaction` keywords, energy formula | Offline only | Stay off: keyword counting without decay misreads negative feedback ("like" in "I don't like that") and drains energy to zero | — |
 
+#### How AICO's useful parts are used
+
+AICO is not installed, imported or run. Three of its implemented ideas are rewritten in JARVIS's own modules, with a credit comment naming AICO and its MIT licence:
+
+1. **Carry-over and fade (M3).** AICO's "leaky integrator":
+   - The new state is a blend of the previous state (weight 0.4 at first) and the new appraisal (0.6).
+   - The previous state's weight shrinks by 0.1 for each turn since the state last changed.
+   - An urgent or threatening event cuts it to 30%, so that event dominates at once.
+
+   JARVIS adds two things to this: a return toward baseline over time, and the rule that the owner's explicit correction wins outright. In `personaforge_state.py` this is a few lines of arithmetic. It replaces today's all-or-nothing 30-minute carry of the user's mood, and the user-mood carry and JARVIS's own state share the one helper.
+2. **Keeping the user's mood separate from JARVIS's own state (M2, M3).** The perception reader measures the user; the state module holds JARVIS's state. One feeds the other, but neither copies the other.
+3. **Inspectable state history (M1, M3).** A short history of state changes (numbers and reasons, no message text), shown by the read-only "why" report. A reset command clears it.
+
+Left out: AICO's sentiment-star appraisal, keyword crisis detection, fixed label-to-style table, message bus and Postgres state service.
+
+#### Audit findings mapped to the roadmap
+
+| Audit finding | Milestone |
+| --- | --- |
+| No behavioural proof that psychology changes decisions | M1 baseline, each milestone's probe criteria, M8 full ablation |
+| Observability gaps: appraisal, state, memory summary, tool outcomes, log retention | M1, with appraisal and state fields filled in M3 and M4 |
+| Perception gaps: advice wanted versus sharing, intensity, sarcasm, specialist classifiers untested | M2 |
+| No internal JARVIS state; binary carry-over; PersonaForge energy drains | M3 |
+| Two separate carry-over mechanisms would compete | M3 (one shared decay helper) |
+| No appraisal of what a moment means; native appraisal unused | M4 |
+| Appraisal could duplicate Honcho Dialectic | M4 (reuses Dialectic output when it ran) |
+| New context must reach both the compact and ordinary paths | M3, M4 |
+| Honcho recall never reads JARVIS's directional view of the user | M5 |
+| No relationship-informed adaptation; PersonaForge relationship map static | M5 |
+| Honcho does not learn from JARVIS's own replies (held back by the attribution audit) | M5 |
+| Pattern-based rule proposals (last part of the feedback layer) | M5 |
+| Dials change expression only; no tool strategy | M6 |
+| No initiative | M6 (in chat), M7 (events) |
+| No motivation or environmental input | M7 |
+| Gaming-mode compatibility | M4 (appraisal off on small models), M8 check |
+| Psychology must stay before generation; no rewriting | Every milestone; checked in M8 |
+
 #### M1 — Baseline and observability (Pilot 0.4.7)
 
 - Run the [behaviour probe](benchmarks/personaforge_behavior_probe.py) and record per-arm decision rates. Run the [ratings collector](training/collect_ratings.py) in inspect mode.
@@ -217,6 +254,8 @@ Exit criteria (held-out):
   - **Return to baseline:** time decay.
   - **Bounds:** at most 0.3 change per turn.
   - **Corrections:** the owner's explicit correction ("I'm fine") takes precedence.
+- **Carry-over and fade:** AICO's leaky integrator, rewritten here (see "How AICO's useful parts are used").
+- **History:** the last 50 state changes, numbers and reasons only, shown by the why-report.
 - **Storage:** state is per user. It is stored as numbers and timestamps only in a small private file in Open WebUI's data directory, so it survives restarts. It is never written to Honcho and has a reset command.
 - The user-mood carry moves onto the same decay helper.
 - **Behavioural mapping:** state deviations from baseline become one compact line before generation. For example:
@@ -261,6 +300,7 @@ If the appraisal adds nothing over M3, it stays off.
 - Derive bounded settings: familiarity, banter tolerance, detail preference and formality. Familiarity fills the native `relationship_map` intimacy for the user, and a Honcho-evidence summary fills its history summary.
   - **Sources:** owner-confirmed rules, explicit preferences and recency-weighted evidence.
   - **Freshness:** recomputed from Honcho for each chat, so deletions take effect and there is no second store.
+- Let Honcho learn from JARVIS's own replies again, but only after a probe shows it no longer files the user's facts under JARVIS.
 - Pattern proposals finish the feedback layer. When the same correction or rating pattern recurs (three or more times across chats), JARVIS proposes a standing rule through the existing proposal flow.
 
 Exit criteria:
