@@ -527,9 +527,11 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 - Live 0.4.6 check (owner's chat). An offer asked "Shall this be a standing rule for future conversations: “…”?"; "no" gave "Sir, the rule is not kept." with nothing stored; a second offer was approved and confirmed as "“Stop starting your replies with 'Certainly'.” is now saved as a standing rule"; "forget the rule about Certainly" asked to remove that exact rule and "yes" confirmed it "is no longer a standing rule". In-chat standing-rule proposals (add, replace, remove, amend, decline, lapse, storage failure, restart persistence) are complete; the drafter now keeps the user's own imperative wording.
 
+- Ratings collector prepared. [`training/collect_ratings.py`](training/collect_ratings.py) runs read-only inside the Open WebUI container: inspect mode reports only counts and field names (feedback table columns, ratings per model, rated Pilot replies in chat history, annotation keys, draft counts); export mode drafts review candidates from the owner's ratings of the Pilot — a thumbs-down with a thumbs-up regenerated alternative becomes a preferred/rejected pair, a thumbs-up a chosen example, and a lone thumbs-down a draft whose wanted reply the owner must write. The review queue accepts the new `rating` source kind, keeps such drafts pending until approval and refuses a file with an unfilled draft. Tested offline on a fictional database (pair, up, down, other-model rating ignored, intake refusal then acceptance); not yet run on the live database.
+
 ## Next action
 
-Build the ratings collector, then run the relationship evidence probe.
+Run the ratings collector in inspect mode on the live database to confirm Open WebUI 0.13.5's rating fields, then export and review any drafts. Then run the relationship evidence probe.
 
 ## Session log template (append per session)
 - Date / night / actual labor:

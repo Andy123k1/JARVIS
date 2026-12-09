@@ -42,10 +42,13 @@ def required_text(value, label):
 def review_record(record):
     if not isinstance(record, dict) or record.keys() - FIELDS:
         raise ValueError("Use the review example fields from training/starter_examples.json.")
-    result = {key: required_text(record.get(key), key) for key in ("family", "chosen")}
     source = record.get("source")
-    if not isinstance(source, dict) or source.get("kind") not in ("synthetic", "redacted"):
-        raise ValueError("Use a synthetic or manually redacted source.")
+    if not isinstance(source, dict) or source.get("kind") not in ("synthetic", "redacted", "rating"):
+        raise ValueError("Use a synthetic, manually redacted or owner-rated source.")
+    if source.get("kind") == "rating" and not (isinstance(record.get("chosen"), str) and record["chosen"].strip()):
+        raise ValueError(f"Write the reply you wanted as 'chosen' for {source.get('reference')}, or remove that draft."
+                         " No changes applied.")
+    result = {key: required_text(record.get(key), key) for key in ("family", "chosen")}
     result["source"] = {"kind": source["kind"], "reference": required_text(source.get("reference"), "source.reference")}
     context = record.get("context", {})
     if not isinstance(context, dict):
