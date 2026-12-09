@@ -2,8 +2,11 @@
 
 import asyncio
 import contextvars
+from datetime import datetime, timezone
+import hashlib
 import json
 import logging
+import re
 import time
 
 from fastapi import HTTPException
@@ -14,7 +17,7 @@ from open_webui.models.models import Models
 from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_config, send_request, strip_provider_model_prefix
 from open_webui.utils.misc import add_or_update_system_message
 
-from integrations.personaforge_bridge import earlier_ideas, ideas_regeneration_note
+from integrations.personaforge_bridge import _MEMORY_NOTE, earlier_ideas, ideas_regeneration_note
 from integrations.personaforge_preferences import RULES_NOTE_PREFIX, _RULE_CACHE, _RULES, add_rules_note, rules_text
 from integrations.personaforge_feedback import (
     ANSWER_CUE, ANSWER_STAGES, FEEDBACK_NOTE_PREFIX, OFFER_STYLE, add_feedback_note, feedback_cue, remember_display,
@@ -279,13 +282,44 @@ async def _deliver(body, metadata, model, request, personality, compact):
     return body, "ordinary", reasons
 
 
+def short_id(value):
+    """A stable short hash so the log can join a chat's turns without storing its IDs."""
+    return hashlib.sha256(value.encode()).hexdigest()[:10] if isinstance(value, str) and value else None
+
+
+def _now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def log_outcome(body):
+    """After the reply: which tools ran and how it ended, without its text."""
+    messages = body.get("messages") or []
+    reply = messages[-1] if messages and isinstance(messages[-1], dict) else {}
+    if reply.get("role") != "assistant":
+        return
+    output = reply.get("output") if isinstance(reply.get("output"), list) else []
+    items = [item for item in output if isinstance(item, dict)]
+    calls = [item for item in items if item.get("type") == "function_call"]
+    results = [item for item in items if item.get("type") == "function_call_output"]
+    content = reply.get("content") if isinstance(reply.get("content"), str) else ""
+    PILOT_LOG.warning("JARVIS Pilot outcome %s", json.dumps({
+        "at": _now(), "chat": short_id(body.get("chat_id")), "turn": short_id(reply.get("id") or body.get("id")),
+        "tools": [str(item.get("name"))[:60] for item in calls][:8], "tool_results": len(results),
+        "tool_failures": sum(1 for item in results if item.get("status") in ("failed", "error", "incomplete")
+                             or item.get("error")),
+        "reply_chars": len(content), "sir": bool(re.search(r"\bsir\b", content, re.I)),
+        "ends_with_question": content.rstrip().endswith("?"),
+    }))
+
+
 def _log_delivery(body, metadata, path, reasons, started):
     messages = body.get("messages") or []
     system = messages[0].get("content") if messages and messages[0].get("role") == "system" else ""
     system = system if isinstance(system, str) else ""
     note = _INTENT_NOTE.get() or {}
     PILOT_LOG.warning("JARVIS Pilot delivery %s", json.dumps({
-        "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
+        "at": _now(), "chat": short_id(metadata.get("chat_id")), "turn": short_id(metadata.get("message_id")),
+        "memory": _MEMORY_NOTE.get(), "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
         "intent_ms": note.get("intent_ms"), "regeneration_guidance": "The user asked for a new reply" in system,
         "honcho_evidence": "<honcho_evidence>" in system,
         "ideas_regeneration": "These ideas were already suggested" in system,

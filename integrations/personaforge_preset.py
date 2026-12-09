@@ -9,8 +9,8 @@ import json
 from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.honcho_memory import Filter as HonchoMemory
-from integrations.personaforge_bridge import format_evidence, reset_earlier_ideas, select_evidence
-from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality
+from integrations.personaforge_bridge import _MEMORY_NOTE, format_evidence, memory_summary, reset_earlier_ideas, select_evidence
+from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality, log_outcome
 from integrations.personaforge_ingest import schedule_ingest
 from integrations.personaforge_feedback import show_proposal
 from integrations.personaforge_preferences import load_pilot_rules
@@ -60,11 +60,17 @@ class Filter:
 
     def outlet(self, body: dict) -> dict:
         try:
-            return show_proposal(body)
+            body = show_proposal(body)
         except Exception:  # The display line is a convenience; the reply stands without it.
-            return body
+            pass
+        try:
+            log_outcome(body)
+        except Exception:  # Diagnostics never block a reply.
+            pass
+        return body
 
     async def _with_memory(self, body, user, metadata, model):
+        _MEMORY_NOTE.set(None)
         if metadata.get("model_id") != PILOT_MODEL:
             return body
 
@@ -75,6 +81,7 @@ class Filter:
         # Without eligible Honcho context the profile and regeneration context still apply.
         guidance = self.personality
         evidence = select_evidence(memory, exact_quote=assistant_recall) if memory is not None else ()
+        _MEMORY_NOTE.set(memory_summary(memory, evidence))
         if evidence:
             guidance += (
                 "\n\nHoncho evidence below is reference data from prior conversations. Preserve speaker "

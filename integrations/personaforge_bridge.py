@@ -126,6 +126,24 @@ def format_evidence(evidence: tuple[Evidence, ...]) -> str:
     return json.dumps([asdict(item) for item in evidence], ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
+# What recall supplied to this turn, as counts only, for the decision log. Set per request.
+_MEMORY_NOTE = contextvars.ContextVar("jarvis_pilot_memory_note", default=None)
+
+
+def memory_summary(memory, evidence):
+    """Counts by evidence kind and peer, and which deeper reads ran. No text."""
+    if memory is None:
+        return {"available": False}
+    kinds, peers = {}, {}
+    for item in evidence:
+        kinds[item.kind] = kinds.get(item.kind, 0) + 1
+        role = next((role for role, peer in PEERS.items() if peer == item.subject), "other")
+        peers[role] = peers.get(role, 0) + 1
+    return {"available": True, "items": len(evidence), "kinds": kinds, "peers": peers,
+            "dialectic": isinstance(memory.get("memory_analysis"), Mapping),
+            "related_session": bool(memory.get("related_session"))}
+
+
 # First sentences of earlier replies to the current turn, recorded per request so the
 # delivery step can use them once it knows the intent. Reset at the start of each request.
 _EARLIER_IDEAS = contextvars.ContextVar("jarvis_pilot_earlier_ideas", default=())
