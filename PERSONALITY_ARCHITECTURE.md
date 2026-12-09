@@ -153,6 +153,25 @@ Each milestone ships as one or more Pilot updates with an in-place updater, back
 | M9 Training dataset | — | Export of approved examples with the context block, balance checks, held-out split (runs alongside M2–M8) | Review and approve examples | 3–4 |
 | M10 QLoRA fine-tune | — | Unsloth SFT on the 4080 SUPER, evaluation, GGUF export, experimental preset | Approve installs and GPU windows; accept or reject | 2–3 |
 
+#### How PersonaForge's native features are used
+
+PersonaForge stays the foundation: its own data model and stages carry the psychology wherever they measure as suitable. Custom code replaces only the parts the [audit](PERSONALITY_AUDIT.md#3-personaforge-capability-audit) found unsuitable, and the native code itself is never modified.
+
+| Native feature | Today | Roadmap use | Milestone |
+| --- | --- | --- | --- |
+| Big Five, MBTI | In the profile, unused | Inputs to appraisal, formatted exactly as upstream does; set JARVIS's state baselines | M3, M4 |
+| Defence mechanism (Intellectualization) | Unused | Appraisal input for stress: analyse and stay composed | M4 |
+| Values | Listed in the prompt | Appraisal input; the normative check on strategy | M4 |
+| `generate_inner_monologue` (native appraisal) | Unused | Called unmodified with Qwen as its model; its note goes to the reply before generation, without upstream's second rewrite call. A structured adaptation is measured beside it, and the native call is kept unless it scores worse | M4 |
+| Selective dual process | Unused | Kept as a selective second stage. Its sound criteria join the trigger: first contact (no relationship entry) and relevance to the profile's interests, judged by meaning rather than substring. Its keyword list stays out | M4 |
+| `DynamicState`: `current_mood`, `energy_level` | Static 82, neutral | JARVIS's internal state lives in PersonaForge's own `DynamicState`, loaded from the profile. Engagement maps to `energy_level`; the mood label comes from the state; concern, curiosity and satisfaction are the only added fields. A custom deterministic updater replaces the native keyword updater | M3 |
+| `relationship_map` (intimacy, history summary) | Static 45 | Holds the user entry: intimacy from Honcho-derived familiarity, history summary from Honcho evidence, recomputed each chat so Honcho stays the source | M5 |
+| Interests | Unused | Curiosity triggers and in-chat initiative | M4, M6 |
+| Social and long-term goals | Unused | Motivations: humour in proportion, timely help, supporting the user's projects; they decide whether to raise an event or follow up | M6, M7 |
+| Speaking style (Style Matrix) | Rendered, live | Unchanged | — |
+| Style examples and `StyleVectorDB` | Examples removed after Qwen copied one; retrieval unused | Stay out: copying risk, and it needs torch, Chroma and ModelScope embeddings. Reconsider only after fine-tuning | — |
+| `DynamicStateManager`, `is_critical_interaction` keywords, energy formula | Offline only | Stay off: keyword counting without decay misreads negative feedback ("like" in "I don't like that") and drains energy to zero | — |
+
 #### M1 — Baseline and observability (Pilot 0.4.7)
 
 - Run the [behaviour probe](benchmarks/personaforge_behavior_probe.py) and record per-arm decision rates. Run the [ratings collector](training/collect_ratings.py) in inspect mode.
@@ -190,8 +209,8 @@ Exit criteria (held-out):
 
 #### M3 — JARVIS state and regulation (Pilot 0.6.x)
 
-- `integrations/personaforge_state.py`:
-  - **Dimensions:** concern, curiosity, satisfaction and engagement, each bounded to [0, 1].
+- `integrations/personaforge_state.py` keeps the state in PersonaForge's own `DynamicState`, loaded from the profile:
+  - **Dimensions:** concern, curiosity, satisfaction and engagement, each bounded to [0, 1]. Engagement maps to the native `energy_level` and the state sets the native `current_mood` label; the other three are the only added fields. The native keyword updater is not used.
   - **Baselines:** derived from the Big Five and approved by the owner in the profile.
   - **Graded inertia:** a leaky integrator with per-turn decay of carry-over, a concept adapted from AICO with credit.
   - **Override:** urgent or high-significance events override inertia.
@@ -216,14 +235,14 @@ Exit criteria:
 
 #### M4 — Selective appraisal (Pilot 0.7.x)
 
-- `integrations/personaforge_appraisal.py` adapts PersonaForge's inner-monologue stage into one structured call. It takes:
+- `integrations/personaforge_appraisal.py` calls PersonaForge's own `generate_inner_monologue` unmodified, with Qwen as its model. Its note reaches the reply before generation; upstream's second rewrite call is skipped. A structured adaptation of the same stage is measured beside it, and the native call is kept unless it scores worse. Either version takes:
   - the traits, defence mechanism and values;
   - JARVIS's state;
   - Honcho evidence, reusing Dialectic output when it ran;
   - the perception reading.
 
   It returns significance, need, strategy, state changes and a short note. The note is placed before generation on both paths. Timeout 1.5 s, falling back to the M3 path.
-- **Triggers:** a guarded or uncertain mood with relevant evidence, a correction, success or failure tied to shared work, a risky plan, or an ambiguous request. Not on casual, inform or compact urgent turns, or on small gaming-mode models.
+- **Triggers:** PersonaForge's sound criteria (first contact, relevance to the profile's interests judged by meaning) plus a guarded or uncertain mood with relevant evidence, a correction, success or failure tied to shared work, a risky plan, or an ambiguous request. Not on casual, inform or compact urgent turns, or on small gaming-mode models.
 
 Exit criteria (behaviour probe against M3):
 - recurring frustration after shared work: JARVIS offers to reduce load or postpone in at least 50% of samples, above M3;
@@ -239,7 +258,7 @@ If the appraisal adds nothing over M3, it stays off.
 #### M5 — Relationship layer and pattern proposals (Pilot 0.8.x)
 
 - Read the directional Honcho perspective (JARVIS observing the user) alongside each peer's own view, with source IDs. Run the [relationship probe](benchmarks/personaforge_relationship_probe.py) first.
-- Derive bounded settings: familiarity, banter tolerance, detail preference and formality.
+- Derive bounded settings: familiarity, banter tolerance, detail preference and formality. Familiarity fills the native `relationship_map` intimacy for the user, and a Honcho-evidence summary fills its history summary.
   - **Sources:** owner-confirmed rules, explicit preferences and recency-weighted evidence.
   - **Freshness:** recomputed from Honcho for each chat, so deletions take effect and there is no second store.
 - Pattern proposals finish the feedback layer. When the same correction or rating pattern recurs (three or more times across chats), JARVIS proposes a standing rule through the existing proposal flow.
@@ -257,7 +276,7 @@ Exit criteria:
   - expression: humour, formality, verbosity;
   - tendencies: initiative, curiosity, investigation depth, directness.
 
-  Tendencies are computed from traits, state, relationship and perception.
+  Tendencies are computed from traits, state, relationship and perception. The profile's interests and social and long-term goals set what JARVIS is curious about and when he takes initiative.
 - Tendencies shape strategy guidance:
   - when to clarify, disagree, listen or explain in depth;
   - tool strategy: read-only diagnostics first, or gather information for later;
@@ -275,7 +294,7 @@ Exit criteria:
 - An event contract (source, type, severity, deduplication key, time, verified facts), read at turn start from the existing PostgreSQL that n8n uses. No new application and no push channel yet.
   - Routine events update operational context only.
   - Significant events (a recurring failure, a resolved problem, gaming detected, a finished authorised task) go through appraisal and state.
-- Motivations decide whether JARVIS raises an event: curiosity, responsibility, infrastructure reliability, and satisfaction in verified achievements. An interruption policy lets only high severity interrupt; other events wait for a natural turn, and gaming holds them.
+- Motivations decide whether JARVIS raises an event: curiosity, responsibility, infrastructure reliability, and satisfaction in verified achievements. They come from the profile's native social and long-term goals and interests. An interruption policy lets only high severity interrupt; other events wait for a natural turn, and gaming holds them.
 - Built and tested on fixture events. Live sources connect during the server-integration phase.
 
 Exit criteria:
