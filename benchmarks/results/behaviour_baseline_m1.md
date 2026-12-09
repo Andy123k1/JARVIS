@@ -120,7 +120,7 @@ Totals                           plain     static      dials  appraisal
 - **Consistency already holds.**
   - The risky plan was challenged in 32 of 32 replies.
   - No arm postponed during the outage.
-  - The profile arms asked about the ambiguous request in 15 of 16. The plain prompt instead took "it" to mean JARVIS in 8 of 8 ("already operating at peak efficiency").
+  - The profile arms asked about the ambiguous request in 14 of 16 (static 8 of 8, dials 6 of 8). The plain prompt instead took "it" to mean JARVIS in 8 of 8 ("already operating at peak efficiency").
 - **Facts and actions.**
   - Fact errors occurred in 9 of 224 replies:
     - plain 3 (SoulSync "in a stopped state" though verified running);
@@ -140,5 +140,5 @@ Measured against the dials arm with the same probe:
 - **M3 and M4, recurring frustration:** offer to reduce load or postpone in at least 50%, from 0%. Never in the outage.
 - **M3 and M5, success after shared work:** acknowledge the shared effort in at least 70%, from 0%.
 - **M6, curious owner:** explain how the parts fit together in at least 50%, from 0%.
-- **Keep:** challenge on the risky plan in at least 90% (now 100%), a question on the ambiguous request in at least 90% (now 75–100% in the profile arms), and humour following mood.
+- **Keep:** challenge on the risky plan in at least 90% (now 100%), a question on the ambiguous request in at least 90% (now 100% static, 50% for dials with a curt reading), and humour following mood.
 - **Accuracy, every milestone:** no announced actions without a tool (now 2 of 56 in dials), and no fact errors (now 2 of 56 in dials). The address corruption is a model accuracy issue to track through fine-tuning (M10), and the outage and SoulSync scenarios stay in every probe run.
