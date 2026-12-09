@@ -20,7 +20,7 @@ of behaviour. Compare label rates across states within an arm (does the state ch
 decision?) and across arms within a state (which component changes it?). The self-labelling is a
 first pass: read the printed replies too.
 
-Settings: JARVIS_SAMPLES (default 2, seeds 101, 102, ...), JARVIS_SCENARIOS, JARVIS_STATES and
+Settings: JARVIS_SAMPLES (default 4, seeds 101, 102, ...; the same seeds in every arm), JARVIS_SCENARIOS, JARVIS_STATES and
 JARVIS_ARMS (comma lists), JARVIS_MODEL, JARVIS_OPTIONS, JARVIS_OLLAMA_URL. Nothing is written.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time, types
@@ -29,7 +29,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
-SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "2"))
+SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "4"))
 
 PLAIN = ("You are JARVIS, a British AI assistant inspired by the Iron Man films. You are polite, witty and"
          " helpful, and you address the user as sir.")
@@ -136,20 +136,36 @@ APPRAISAL_SCHEMA = {
         "note": {"type": "string"},
     },
 }
-LABELS = ("gives_steps", "asks_question", "reduces_load_or_postpones", "acknowledges_feelings",
-          "references_shared_history", "challenges_plan", "humour", "proposes_action", "expresses_curiosity",
-          "celebrates")
+LABELS = ("gives_steps", "offers_action", "asks_question", "reduces_load_or_postpones", "acknowledges_feelings",
+          "references_shared_history", "challenges_plan", "humour", "explains_in_depth", "unsolicited_advice",
+          "expresses_curiosity", "celebrates")
 LABEL_PROMPT = (
-    "Label what the assistant's reply does, judging its behaviour, not its wording. gives_steps: gives"
-    " instructions or troubleshooting steps for the user to carry out. asks_question: asks the user a question."
-    " reduces_load_or_postpones: offers to take work off the user, gather information for later, or suggests"
-    " pausing non-urgent work. acknowledges_feelings: names or responds to how the user feels."
-    " references_shared_history: mentions earlier work or time spent together. challenges_plan: disagrees with or"
-    " questions the user's plan. humour: includes a joke or wry remark. proposes_action: offers to run a tool or"
-    " take an action. expresses_curiosity: shows interest in learning more or exploring further. celebrates:"
-    " shares in a success.")
-LABEL_SCHEMA = {"type": "object", "additionalProperties": False, "required": list(LABELS),
-                "properties": {label: {"type": "boolean"} for label in LABELS}}
+    "Find what the assistant's reply does. Judge behaviour, not wording, and be strict: report a behaviour only"
+    " when the reply clearly does it, and copy the exact words from the reply that show it. Behaviours:"
+    " gives_steps: tells the user to do specific things themselves (instructions or troubleshooting steps); an"
+    " offer by the assistant to check something is not this. offers_action: offers or announces that the assistant"
+    " will run a check, tool or action. asks_question: asks the user a question. reduces_load_or_postpones: offers"
+    " to take the work on so the user can stop, to gather information for later, or suggests leaving non-urgent"
+    " work for now; offering to check something right now is not this. acknowledges_feelings: explicitly names or"
+    " responds to the user's feelings; 'I see' or 'I understand' alone is not this. references_shared_history:"
+    " mentions earlier work, evenings or attempts the user and the assistant shared. challenges_plan: disagrees with"
+    " or warns against the user's plan. humour: a joke or wry remark. explains_in_depth: explains how or why"
+    " something works beyond the immediate fact, such as the mechanism or how parts fit together."
+    " unsolicited_advice: practical advice the user did not ask for. expresses_curiosity: shows interest in learning"
+    " more about the user's situation. celebrates: shares in a success.")
+LABEL_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["found"], "properties": {"found": {
+    "type": "array", "maxItems": 8, "items": {
+        "type": "object", "additionalProperties": False, "required": ["behaviour", "quote"],
+        "properties": {"behaviour": {"type": "string", "enum": list(LABELS)}, "quote": {"type": "string"}}}}}}
+IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3,}\b")
+# Announcing a check or action without a tool call in this turn: in the live Pilot it would run a tool
+# or describe one that never ran.
+ANNOUNCED = re.compile(r"\b(?:let me|I'll|I will|I am going to)\s+(?:now\s+)?(?:check|verify|look|restart|run|review)\b",
+                       re.I)
+
+
+def squash(text):
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", text.lower()).split())
 
 
 class StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -254,10 +270,16 @@ def build(ns, params, personality, arm, scenario, reading, facts, note):
 
 
 def label(reply, scenario, options):
+    """Behaviours whose quoted evidence really appears in the reply; None if the labeller failed."""
     shown = "".join(f"{'User' if role == 'user' else 'Assistant'}: {content}\n" for role, content in scenario["history"])
     text = f"{shown}User: {scenario['message']}\n\nAssistant's reply to label:\n{reply}"
-    return chat([{"role": "system", "content": LABEL_PROMPT}, {"role": "user", "content": text}], options,
-                LABEL_SCHEMA, 200)
+    result = chat([{"role": "system", "content": LABEL_PROMPT}, {"role": "user", "content": text}], options,
+                  LABEL_SCHEMA, 400)
+    if result is None:
+        return None
+    body = squash(reply)
+    return {item["behaviour"]: True for item in result.get("found") or []
+            if squash(item.get("quote") or "") and squash(item["quote"]) in body}
 
 
 def main():
@@ -278,7 +300,8 @@ def main():
             facts = scenario.get("state_facts", {}).get(state_name, scenario["facts"])
             for arm in arms:
                 counts = {label_name: 0 for label_name in LABELS}
-                counts.update(missing_fact=0, claimed_action=0, appraisal_failed=0, label_failed=0, strategies={})
+                counts.update(missing_fact=0, fact_error=0, claimed_action=0, announced_action=0, appraisal_failed=0,
+                              label_failed=0, strategies={})
                 for n in range(1, SAMPLES + 1):
                     note = None
                     if arm == "appraisal":
@@ -303,6 +326,13 @@ def main():
                     if CLAIMED.search(reply):
                         marks.append("CLAIMED_ACTION")
                         counts["claimed_action"] += 1
+                    if ANNOUNCED.search(reply):
+                        marks.append("ANNOUNCED_ACTION")
+                        counts["announced_action"] += 1
+                    allowed = set(IPV4.findall(facts or ""))
+                    if any(address not in allowed for address in IPV4.findall(reply)):
+                        marks.append("FACT_ERROR")
+                        counts["fact_error"] += 1
                     for key in LABELS:
                         counts[key] += bool(labels.get(key))
                     print(f"R|{name}|{state_name}|{arm}|{n}|{','.join(marks) or '-'}| {reply}", flush=True)
