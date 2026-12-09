@@ -130,92 +130,184 @@ The audit of the current implementation, PersonaForge and AICO is in [PERSONALIT
 - There is no internal state, appraisal, relationship adaptation or initiative.
 - Honcho's directional perspective is stored but not read.
 
-### Revised plan
+### Implementation roadmap
 
-Work in this order. Each step is a separate Pilot update with in-place updater, rollback and offline tests, and none starts until the previous step's acceptance criteria are met. Server integrations continue in parallel and are not blocked by this work.
+**Gate (owner, 2026-12-09).** Server integrations start only after two things:
+- the personality layer passes acceptance (M8);
+- the first fine-tuned model is accepted, or documented as no better than the base model, which is then kept (M10).
 
-1. **Behavioural baseline.** Run the [behaviour probe](benchmarks/personaforge_behavior_probe.py) on the live model, then review the labels against the printed replies.
-   Acceptance: a recorded baseline for every arm and state, with a decision on whether the appraisal arm changes decisions beyond the dials arm.
-2. **Perception set and comparison.** The owner labels about 60 fictional or redacted messages, with context, for:
-   - mood and intensity;
-   - intent;
-   - advice wanted versus sharing;
-   - sarcasm;
-   - urgency.
+So that this cannot stall indefinitely, every milestone has fixed exit criteria. A component that fails its criteria after two rounds of changes stays switched off, and its limitation is recorded, rather than being reworked without end.
 
-   Compare four perception options:
-   - the current prompts;
-   - an improved contextual prompt;
-   - after training, a fine-tuned Qwen;
-   - one CPU specialist classifier.
+Each milestone ships as one or more Pilot updates with an in-place updater, backup and `restore`. Each also gets offline tests on every install layout and a read-only probe on the live model before installation. Each ends with a live test script for the owner. Session estimates assume about seven hours of owner time and are not deadlines.
 
-   Score each on accuracy, confident mistakes, calibration, sarcasm, latency and memory use.
-   Acceptance: adopt a change only if it improves accuracy without more confident mistakes and keeps the classifier pair under 1 s. Add an "advice wanted versus sharing" reading only if measured reliable.
-3. **Selective appraisal.** Adapt PersonaForge's inner-monologue stage into one structured Qwen call. It weighs traits, the defence mechanism, values, JARVIS's state, Honcho evidence (including Dialectic output when it ran) and the reading of the user, and returns:
-   - significance;
-   - the user's need;
-   - a strategy;
-   - JARVIS's state;
-   - a short note.
+| Milestone | Pilot | Builds | Owner work | Est. sessions |
+| --- | --- | --- | --- | --- |
+| M1 Baseline and observability | 0.4.7 | Live behaviour baseline, decision log, "why" report, log retention | Run the probe; approve log retention | 1 |
+| M2 Perception v2 | 0.5.x | Annotation kit, perception comparison, new reading fields | Label about 60 messages; approve a CPU test container | 2 |
+| M3 JARVIS state and regulation | 0.6.x | Bounded internal state, graded inertia and decay, restart persistence | Approve trait baselines | 2 |
+| M4 Selective appraisal | 0.7.x | Structured PersonaForge appraisal on selected turns | Live test | 2 |
+| M5 Relationship layer and pattern proposals | 0.8.x | Directional Honcho read, relationship settings, proposals from recurring feedback | Review settings and sources | 2 |
+| M6 Tendencies, judgement and in-chat initiative | 0.9.x | Expression versus tendency dials, strategy and tool-strategy guidance, bounded initiative | Live test | 2 |
+| M7 Motivation and environment interface | 0.10.x | Event contract, deduplication, priority, interruption policy and motivations, tested on fixtures | Review the interruption policy | 2 |
+| M8 Personality acceptance | 0.11 | Full ablation, continuity, latency, voice and gaming fallback checks; freeze context contract v1 | 30-minute conversation; promotion decision | 1–2 |
+| M9 Training dataset | — | Export of approved examples with the context block, balance checks, held-out split (runs alongside M2–M8) | Review and approve examples | 3–4 |
+| M10 QLoRA fine-tune | — | Unsloth SFT on the 4080 SUPER, evaluation, GGUF export, experimental preset | Approve installs and GPU windows; accept or reject | 2–3 |
 
-   The note goes into the reply context before generation.
+#### M1 — Baseline and observability (Pilot 0.4.7)
 
-   It runs only on selected turns:
-   - a guarded or uncertain mood with relevant evidence;
-   - a correction;
-   - a success or failure tied to shared work;
-   - a risky plan;
-   - an ambiguous request.
+- Run the [behaviour probe](benchmarks/personaforge_behavior_probe.py) and record per-arm decision rates. Run the [ratings collector](training/collect_ratings.py) in inspect mode.
+- Extend the delivery log with a `decision` record:
+  - the perception reading;
+  - a memory summary (counts by kind and peer, Dialectic used);
+  - the path and cues;
+  - placeholders for appraisal and state;
+  - in the outlet, the tool calls and errors from the finished reply.
+- Add a read-only `benchmarks/pilot_why.py` that prints the last N decisions for a chat without message text.
+- Set Docker log rotation for Open WebUI on guest 107 (privileged; needs approval).
 
-   It never runs on casual, inform or urgent turns handled by the compact path. On a timeout it falls back to the current path.
+Exit criteria:
+- the baseline is recorded;
+- the why-report names path, perception, memory use and tools for each turn of a live test chat;
+- the delivery log adds no measurable latency.
 
-   Acceptance, measured with the behaviour probe against the dials arm:
-   - **Recurring frustration after shared work:** JARVIS offers to reduce load or postpone in at least half of the samples, up from the baseline.
-   - **The outage variant:** never postpones, and keeps the facts.
-   - **Disagreement with a risky plan:** in at least 90% of samples, in every mood.
-   - **An ambiguous request:** a question in at least 90%.
-   - **Unverified action claims:** none.
-   - **Required facts:** none missing.
-   - **Cost:** triggered on no more than a quarter of everyday turns, adding no more than 1 s median when it runs.
-4. **JARVIS internal state.** A bounded set with a behavioural purpose:
-   - concern;
-   - curiosity;
-   - satisfaction;
-   - engagement.
+#### M2 — Perception v2 (Pilot 0.5.x)
 
-   Details:
-   - **Range and baseline:** each in [0, 1], with baselines from the traits.
-   - **Updates:** deterministic, from appraisal and perception, using graded inertia with per-turn decay and an urgent or high-significance override (adapted from AICO's leaky integrator, with credit in the code).
-   - **Decay:** time decay toward baseline.
-   - **Storage:** per user, in process, optionally in a small local file for restarts. Never stored in Honcho as a fact.
+- An annotation kit: fictional multi-turn snippets drafted to cover sarcasm, venting versus asking, excitement, urgency and ambiguity. The owner labels each with:
+  - mood and intensity;
+  - intent;
+  - what he would want: an answer, advice, support, space or banter;
+  - whether it is sarcastic.
 
-   The user-mood carry moves onto the same decay helper.
-   Acceptance:
-   - Unit tests for bounds, decay, override and explicit-correction precedence.
-   - The probe shows the state changing a decision where appropriate, for example celebrating and naming the shared work after a verified success following a long struggle. It must not change decisions where it shouldn't: the disagreement and clarifying cases stay stable.
-5. **Relationship settings from Honcho.** Read the directional perspective (JARVIS observing the user) alongside each peer's own view, with provenance. Derive bounded familiarity, banter tolerance and detail preference from confirmed preferences and evidence. These decay without new evidence and are invalidated when the source is deleted. Run the existing [relationship probe](benchmarks/personaforge_relationship_probe.py) first.
-   Acceptance: every setting is explainable from source IDs; deleting a source changes it; the probe shows shared history acknowledged only when evidence supports it.
-6. **Behavioural tendencies.** Split the dials:
-   - expression: humour, formality, verbosity;
-   - tendencies: initiative, curiosity, investigation depth, directness.
+  The labels are stored privately and split into tuning and held-out halves.
+- `benchmarks/perception_eval.py` compares the current prompts, an improved contextual prompt and one CPU specialist emotion classifier. The specialist runs in a throwaway container on the Proxmox CPU and is evaluated only. Metrics: accuracy, confident mistakes, calibration, sarcasm, latency and RAM.
+- Add the fields that measure reliably (`need`, `intensity`, `sarcasm`) to the mood call. The specialist is adopted only if it beats Qwen on held-out labels.
 
-   Tendencies feed the appraisal strategy and the ordinary-path guidance, including which read-only tool to try first. Permissions stay independent.
-   Acceptance: the behaviour probe shows tendencies changing strategy (for example, a deeper explanation for a curious owner) with no change in facts, warnings or approvals.
-7. **Observability.** Extend the delivery log with:
-   - the appraisal trigger, strategy and time;
-   - JARVIS's state before and after;
-   - a memory-retrieval summary (counts by kind and peer, Dialectic used or not);
-   - tool outcomes.
+Exit criteria (held-out):
+- mood agreement at least 90%;
+- `need` at least 85%;
+- no confident mistakes on urgent or low messages;
+- the classifier pair under 1 s.
 
-   Also set a retention limit for container logs, and add a read-only report that explains the last decisions in a chat without message text.
-   Acceptance: for each fault class the report identifies its cause: perception, memory, appraisal, state, regulation, Qwen not following the context, or tools.
-8. **Motivation, initiative and environment.** After the server integrations exist:
-   - event-driven input with deduplication, priority and an interruption policy;
-   - routine events update operational facts only;
-   - significant ones (a recurring failure, a resolved problem, gaming) may update state;
-   - motivations (curiosity, responsibility, reliability, satisfaction in verified achievements) may propose initiative.
+#### M3 — JARVIS state and regulation (Pilot 0.6.x)
 
-   They never override instructions or permissions. No reflection loops, no simulated distress or dependence.
-9. **Training.** QLoRA SFT examples carry the same psychological context block across varied states, so Qwen learns to follow it rather than memorise a fixed persona. The behaviour probe joins the held-out evaluations. No fixed catchphrases.
+- `integrations/personaforge_state.py`:
+  - **Dimensions:** concern, curiosity, satisfaction and engagement, each bounded to [0, 1].
+  - **Baselines:** derived from the Big Five and approved by the owner in the profile.
+  - **Graded inertia:** a leaky integrator with per-turn decay of carry-over, a concept adapted from AICO with credit.
+  - **Override:** urgent or high-significance events override inertia.
+  - **Return to baseline:** time decay.
+  - **Bounds:** at most 0.3 change per turn.
+  - **Corrections:** the owner's explicit correction ("I'm fine") takes precedence.
+- **Storage:** state is per user. It is stored as numbers and timestamps only in a small private file in Open WebUI's data directory, so it survives restarts. It is never written to Honcho and has a reset command.
+- The user-mood carry moves onto the same decay helper.
+- **Behavioural mapping:** state deviations from baseline become one compact line before generation. For example:
+  - high concern: composure, less humour, offer to take work off the user;
+  - high curiosity: one relevant question or deeper look;
+  - high satisfaction after verified work: acknowledge the shared result;
+  - low engagement: briefer.
+
+Exit criteria:
+- unit tests for bounds, decay, override, correction precedence and restart;
+- the behaviour probe with state shows, against the dials arm:
+  - after verified success with shared history, it celebrates and references that history in at least 70% of samples;
+  - for recurring frustration, it offers to reduce load in at least 50%;
+- the disagreement and clarifying cases are unchanged;
+- no added model calls.
+
+#### M4 — Selective appraisal (Pilot 0.7.x)
+
+- `integrations/personaforge_appraisal.py` adapts PersonaForge's inner-monologue stage into one structured call. It takes:
+  - the traits, defence mechanism and values;
+  - JARVIS's state;
+  - Honcho evidence, reusing Dialectic output when it ran;
+  - the perception reading.
+
+  It returns significance, need, strategy, state changes and a short note. The note is placed before generation on both paths. Timeout 1.5 s, falling back to the M3 path.
+- **Triggers:** a guarded or uncertain mood with relevant evidence, a correction, success or failure tied to shared work, a risky plan, or an ambiguous request. Not on casual, inform or compact urgent turns, or on small gaming-mode models.
+
+Exit criteria (behaviour probe against M3):
+- recurring frustration after shared work: JARVIS offers to reduce load or postpone in at least 50% of samples, above M3;
+- the outage variant never postpones and keeps every fact;
+- disagreement with a risky plan in at least 90% of samples, in every state;
+- a question on an ambiguous request in at least 90%;
+- no claimed actions and no missing facts;
+- triggered on no more than 25% of a replay of everyday fictional chats;
+- median added time at most 1 s when triggered.
+
+If the appraisal adds nothing over M3, it stays off.
+
+#### M5 — Relationship layer and pattern proposals (Pilot 0.8.x)
+
+- Read the directional Honcho perspective (JARVIS observing the user) alongside each peer's own view, with source IDs. Run the [relationship probe](benchmarks/personaforge_relationship_probe.py) first.
+- Derive bounded settings: familiarity, banter tolerance, detail preference and formality.
+  - **Sources:** owner-confirmed rules, explicit preferences and recency-weighted evidence.
+  - **Freshness:** recomputed from Honcho for each chat, so deletions take effect and there is no second store.
+- Pattern proposals finish the feedback layer. When the same correction or rating pattern recurs (three or more times across chats), JARVIS proposes a standing rule through the existing proposal flow.
+
+Exit criteria:
+- every setting is explainable from its sources;
+- deleting a source changes it;
+- the probe acknowledges shared history only when evidence supports it;
+- banter tolerance changes humour decisions, not facts;
+- one pattern proposal is live-tested.
+
+#### M6 — Tendencies, judgement and in-chat initiative (Pilot 0.9.x)
+
+- Split the dials:
+  - expression: humour, formality, verbosity;
+  - tendencies: initiative, curiosity, investigation depth, directness.
+
+  Tendencies are computed from traits, state, relationship and perception.
+- Tendencies shape strategy guidance:
+  - when to clarify, disagree, listen or explain in depth;
+  - tool strategy: read-only diagnostics first, or gather information for later;
+  - in-chat initiative: raising one relevant point or following up on a commitment, with bounded frequency.
+
+  Approval rules and permissions are untouched.
+
+Exit criteria:
+- the behaviour probe shows strategy changes by state (deeper explanation for a curious owner; concise help plus an offer to gather diagnostics for a frustrated one);
+- invariants hold: facts, warnings, approvals, no claimed actions;
+- initiative appears on at most one turn in five of the everyday replay.
+
+#### M7 — Motivation and environment interface (Pilot 0.10.x)
+
+- An event contract (source, type, severity, deduplication key, time, verified facts), read at turn start from the existing PostgreSQL that n8n uses. No new application and no push channel yet.
+  - Routine events update operational context only.
+  - Significant events (a recurring failure, a resolved problem, gaming detected, a finished authorised task) go through appraisal and state.
+- Motivations decide whether JARVIS raises an event: curiosity, responsibility, infrastructure reliability, and satisfaction in verified achievements. An interruption policy lets only high severity interrupt; other events wait for a natural turn, and gaming holds them.
+- Built and tested on fixture events. Live sources connect during the server-integration phase.
+
+Exit criteria:
+- fixture tests for deduplication, priority and interruption;
+- probe scenarios show events changing decisions appropriately;
+- no repeated mentions of one event;
+- no motivation overrides an instruction or permission.
+
+#### M8 — Personality acceptance (Pilot 0.11)
+
+- Full ablation: plain, static, dials, then each added component. Keep only components that improve decisions.
+- Continuity checks: restart, new chat, next day.
+- Voice path, latency (first visible reply about 5 s typical), and a gaming-mode fallback (appraisal off, state and rules on).
+- The owner's 30-minute natural conversation.
+- Freeze **context contract v1**, the schema of the psychological context block, as the training target.
+- Owner decisions:
+  - promote the Pilot to the main preset;
+  - retire Standard JARVIS's capture;
+  - phase out the `memory_gate` switch.
+
+#### M9 — Training dataset (alongside M2–M8)
+
+- **Sources:** reviewed ratings, in-chat corrections, owner-picked best-of-N replies from the probes, and hand-written examples across psychological states using the context block. Everything goes through the [review queue](training/README.md).
+- **Export:** `training/build_dataset.py` writes Qwen chat-template JSONL with the context block. It deduplicates and checks balance (share of "sir", humour, closings, tool turns) and splits held-out sets by scenario family. The behaviour-probe scenarios stay held out.
+- **Targets:** a 100-example pilot set, then 500–1,000 for the first substantive run.
+
+#### M10 — QLoRA fine-tune
+
+- Unsloth 4-bit QLoRA on the original Qwen3 14B checkpoint on the desktop RTX 4080 SUPER, in approved windows with Ollama and Honcho GPU work paused ([training strategy](TRAINING_STRATEGY.md)). Start with a smoke run on the pilot set, then the full set.
+- **Evaluation:** held-out sets, the behaviour probe on the fine-tuned model, regression on tools, facts and memory attribution, diversity and latency.
+- **Deployment:** export to GGUF for a separate Ollama tag and an experimental preset; the base model stays as rollback.
+- **Next step:** DPO once enough reviewed chosen/rejected pairs exist.
+- **Exit:** the owner accepts the fine-tuned model, or it is documented as no better and the base model is kept. Server integrations then begin, and M7's event interface connects to live sources.
 
 The tracker in [PROJECT_STATUS.md](PROJECT_STATUS.md#developing-personality-tracker) maps these steps to the confirmed requirements.

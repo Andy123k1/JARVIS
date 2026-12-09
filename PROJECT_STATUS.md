@@ -533,7 +533,7 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 ## Next action
 
-Run the behaviour probe on the live model to set the baseline for the psychological architecture plan (step 1). The ratings collector is ready to run in inspect mode whenever convenient. Then the perception set (step 2) and the relationship evidence probe.
+Owner gate (2026-12-09): server integrations wait until the personality layer passes acceptance (M8) and the first fine-tuned model is accepted or documented (M10). Follow the implementation roadmap in PERSONALITY_ARCHITECTURE.md, starting with M1: run the behaviour probe and the ratings collector in inspect mode, then build the decision log and why-report (Pilot 0.4.7).
 
 ## Session log template (append per session)
 - Date / night / actual labor:
