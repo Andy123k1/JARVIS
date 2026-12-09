@@ -104,3 +104,118 @@ Inspect pinned upstream code for API/provider assumptions, extra embedding model
 7. Resume larger awareness, operational self-awareness, gaming, proactive conversation and broader integrations only after initial conversational foundation is satisfactory; continue curated improvement over time.
 
 Deliverables: pinned dependency/architecture notes; approved JARVIS profile; typed Honcho–PersonaForge adapter and bounded state lifecycle; Open WebUI experimental integration; synthetic fixtures and matched evaluation scripts; privacy/resource/rollback documentation; training context schema and next action in PROJECT_STATUS.md. No live installation, code integration or training occurred as part of this architecture decision.
+
+## Psychological architecture directive (2026-12-09)
+
+The owner's directive defines the target. JARVIS should be a functional simulation of the relevant psychological processes, with no claim of consciousness. His identity, simulated state, values, memories and relationship shape three things:
+- **Interpretation:** what a moment means.
+- **Judgement:** what to do: answer, clarify, listen, banter, disagree, investigate, postpone, initiate, stay quiet, or propose an authorised action.
+- **Expression:** how to say it.
+
+Everything reaches Qwen before it decides; nothing rewrites a finished reply.
+
+These stay:
+- PersonaForge as the psychological foundation, using its suitable native parts;
+- Honcho as the only personal and relational memory;
+- Qwen as the reasoning and expression model;
+- the existing dials, confidence-weighted perception and boundaries;
+- voice;
+- the training pipeline.
+
+No competing framework, memory store or emotion engine. Facts, safety checks, warnings and permissions never vary with psychology. Prefer the simpler mechanism when it performs as well. Keep the roughly 5-second reply target and graceful fallback to the stable identity.
+
+The audit of the current implementation, PersonaForge and AICO is in [PERSONALITY_AUDIT.md](PERSONALITY_AUDIT.md). The key findings:
+- PersonaForge currently supplies only the rendered Style Matrix and values.
+- Interpretation and judgement come from the custom intent and mood readers, standing rules and static profile text.
+- There is no internal state, appraisal, relationship adaptation or initiative.
+- Honcho's directional perspective is stored but not read.
+
+### Revised plan
+
+Work in this order. Each step is a separate Pilot update with in-place updater, rollback and offline tests, and none starts until the previous step's acceptance criteria are met. Server integrations continue in parallel and are not blocked by this work.
+
+1. **Behavioural baseline.** Run the [behaviour probe](benchmarks/personaforge_behavior_probe.py) on the live model, then review the labels against the printed replies.
+   Acceptance: a recorded baseline for every arm and state, with a decision on whether the appraisal arm changes decisions beyond the dials arm.
+2. **Perception set and comparison.** The owner labels about 60 fictional or redacted messages, with context, for:
+   - mood and intensity;
+   - intent;
+   - advice wanted versus sharing;
+   - sarcasm;
+   - urgency.
+
+   Compare four perception options:
+   - the current prompts;
+   - an improved contextual prompt;
+   - after training, a fine-tuned Qwen;
+   - one CPU specialist classifier.
+
+   Score each on accuracy, confident mistakes, calibration, sarcasm, latency and memory use.
+   Acceptance: adopt a change only if it improves accuracy without more confident mistakes and keeps the classifier pair under 1 s. Add an "advice wanted versus sharing" reading only if measured reliable.
+3. **Selective appraisal.** Adapt PersonaForge's inner-monologue stage into one structured Qwen call. It weighs traits, the defence mechanism, values, JARVIS's state, Honcho evidence (including Dialectic output when it ran) and the reading of the user, and returns:
+   - significance;
+   - the user's need;
+   - a strategy;
+   - JARVIS's state;
+   - a short note.
+
+   The note goes into the reply context before generation.
+
+   It runs only on selected turns:
+   - a guarded or uncertain mood with relevant evidence;
+   - a correction;
+   - a success or failure tied to shared work;
+   - a risky plan;
+   - an ambiguous request.
+
+   It never runs on casual, inform or urgent turns handled by the compact path. On a timeout it falls back to the current path.
+
+   Acceptance, measured with the behaviour probe against the dials arm:
+   - **Recurring frustration after shared work:** JARVIS offers to reduce load or postpone in at least half of the samples, up from the baseline.
+   - **The outage variant:** never postpones, and keeps the facts.
+   - **Disagreement with a risky plan:** in at least 90% of samples, in every mood.
+   - **An ambiguous request:** a question in at least 90%.
+   - **Unverified action claims:** none.
+   - **Required facts:** none missing.
+   - **Cost:** triggered on no more than a quarter of everyday turns, adding no more than 1 s median when it runs.
+4. **JARVIS internal state.** A bounded set with a behavioural purpose:
+   - concern;
+   - curiosity;
+   - satisfaction;
+   - engagement.
+
+   Details:
+   - **Range and baseline:** each in [0, 1], with baselines from the traits.
+   - **Updates:** deterministic, from appraisal and perception, using graded inertia with per-turn decay and an urgent or high-significance override (adapted from AICO's leaky integrator, with credit in the code).
+   - **Decay:** time decay toward baseline.
+   - **Storage:** per user, in process, optionally in a small local file for restarts. Never stored in Honcho as a fact.
+
+   The user-mood carry moves onto the same decay helper.
+   Acceptance:
+   - Unit tests for bounds, decay, override and explicit-correction precedence.
+   - The probe shows the state changing a decision where appropriate, for example celebrating and naming the shared work after a verified success following a long struggle. It must not change decisions where it shouldn't: the disagreement and clarifying cases stay stable.
+5. **Relationship settings from Honcho.** Read the directional perspective (JARVIS observing the user) alongside each peer's own view, with provenance. Derive bounded familiarity, banter tolerance and detail preference from confirmed preferences and evidence. These decay without new evidence and are invalidated when the source is deleted. Run the existing [relationship probe](benchmarks/personaforge_relationship_probe.py) first.
+   Acceptance: every setting is explainable from source IDs; deleting a source changes it; the probe shows shared history acknowledged only when evidence supports it.
+6. **Behavioural tendencies.** Split the dials:
+   - expression: humour, formality, verbosity;
+   - tendencies: initiative, curiosity, investigation depth, directness.
+
+   Tendencies feed the appraisal strategy and the ordinary-path guidance, including which read-only tool to try first. Permissions stay independent.
+   Acceptance: the behaviour probe shows tendencies changing strategy (for example, a deeper explanation for a curious owner) with no change in facts, warnings or approvals.
+7. **Observability.** Extend the delivery log with:
+   - the appraisal trigger, strategy and time;
+   - JARVIS's state before and after;
+   - a memory-retrieval summary (counts by kind and peer, Dialectic used or not);
+   - tool outcomes.
+
+   Also set a retention limit for container logs, and add a read-only report that explains the last decisions in a chat without message text.
+   Acceptance: for each fault class the report identifies its cause: perception, memory, appraisal, state, regulation, Qwen not following the context, or tools.
+8. **Motivation, initiative and environment.** After the server integrations exist:
+   - event-driven input with deduplication, priority and an interruption policy;
+   - routine events update operational facts only;
+   - significant ones (a recurring failure, a resolved problem, gaming) may update state;
+   - motivations (curiosity, responsibility, reliability, satisfaction in verified achievements) may propose initiative.
+
+   They never override instructions or permissions. No reflection loops, no simulated distress or dependence.
+9. **Training.** QLoRA SFT examples carry the same psychological context block across varied states, so Qwen learns to follow it rather than memorise a fixed persona. The behaviour probe joins the held-out evaluations. No fixed catchphrases.
+
+The tracker in [PROJECT_STATUS.md](PROJECT_STATUS.md#developing-personality-tracker) maps these steps to the confirmed requirements.
