@@ -166,7 +166,7 @@ def remember_outcome(chat_id, tools, failures):
         del _LAST_OUTCOME[next(iter(_LAST_OUTCOME))]
 
 
-def jarvis_state(metadata, reading, intent, text, regenerating):
+def jarvis_state(metadata, reading, intent, text, regenerating, messages=()):
     """Advance this user's state for the turn; returns (guidance, late, log summary). Never raises."""
     try:
         user_id, base = metadata.get("user_id"), state_base()
@@ -177,7 +177,9 @@ def jarvis_state(metadata, reading, intent, text, regenerating):
         values, reasons = state_turn(user_id, base, None if regenerating else reading,
                                      None if regenerating else intent, "" if regenerating else text,
                                      None if regenerating else outcome)
-        active = state_active_problem(text)
+        earlier = [message.get("content") for message in list(messages)[:-1]
+                   if isinstance(message, dict) and message.get("role") == "user"]
+        active = state_active_problem(text, earlier)
         guidance, late = state_lines(values, base, active)
         return guidance, late, {"values": values, "reasons": reasons, "active_problem": active,
                                 "guidance": bool(guidance), "late": bool(late)}
@@ -327,7 +329,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
         note["expression"] = expression
         # A bare answer to a rule question says nothing new about the user, so the state only decays on it.
         state_guidance, state_late, note["state"] = jarvis_state(
-            metadata, None if answered else reading, intent, last["content"], regenerating)
+            metadata, None if answered else reading, intent, last["content"], regenerating, messages)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             cue = COMPACT_DELIVERY[intent]

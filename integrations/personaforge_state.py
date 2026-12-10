@@ -41,12 +41,17 @@ STATE_FILE = Path(os.environ.get("JARVIS_STATE_FILE", "/app/backend/data/.jarvis
 STATE_CORRECTION = re.compile(r"\b(?:i'?m (?:fine|ok|okay|alright|good)|i am (?:fine|ok|okay|alright|good)|stop worrying|"
                         r"no need to worry|don'?t worry about me|i'?m not (?:upset|stressed|worried))\b", re.I)
 _STATE_LEVEL = {"low": 1, "medium": 2, "high": 3}
-# The user's own message says something is broken right now; the break suggestion is then never offered.
+# The user's own messages say something is broken right now; the break suggestion is then never offered.
 STATE_ACTIVE_PROBLEM = re.compile(r"\b(?:is|are|went|gone|been|keeps? going|still) (?:down|offline)\b|\boutage\b|"
-                                  r"\b(?:not|isn'?t|aren'?t|won'?t|doesn'?t|can'?t|stopped|stops) (?:responding|loading|starting|start|boot"
-                                  r"|booting|reachable|reach|connect|connecting|working|work|load|play|playing)\b|"
-                                  r"\b(?:crash(?:ed|ing)?|failed disk|disk failed|degraded|data loss|corrupt(?:ed)?)\b",
+                                  r"\b(?:not|isn'?t|aren'?t|won'?t|doesn'?t|can'?t|stopped|stops) (?:responding|loading"
+                                  r"|starting|start|boot|booting|reachable|reach|connect|connecting|working|work|load|play"
+                                  r"|playing)\b|\b(?:dropped|dropping|drops|fell|falling|keeps? dropping) off\b|"
+                                  r"\b(?:crash(?:ed|es|ing)?|failed disk|disk failed|degraded|data loss|corrupt(?:ed)?)\b",
                                   re.I)
+# A later message that says it is working again ends the problem.
+STATE_RESOLVED = re.compile(r"\b(?:works?|working) (?:now|again)\b|\b(?:it'?s|is|are|it is|they'?re) (?:back|up)"
+                            r"(?: (?:up|now|again|online))?\b|\b(?:fixed|sorted|solved|resolved)\b|\bback online\b",
+                            re.I)
 
 
 def state_baselines(role):
@@ -201,9 +206,20 @@ def state_line(values, base, active_problem=False):
     return " ".join(part for part in state_lines(values, base, active_problem) if part) or None
 
 
-def state_active_problem(message):
-    """True when the user's own message says something is down, failing or broken right now."""
-    return bool(STATE_ACTIVE_PROBLEM.search(message or ""))
+def state_active_problem(message, earlier=()):
+    """True when the user's latest message, or one of the few before it, says something is down or broken and no
+    later message says it works again. `earlier` holds the preceding user messages, oldest first.
+
+    Live 0.5.0: "The NAS dropped off again" was followed by two frustrated messages that never mentioned the NAS;
+    the break line went out on both and Qwen rightly kept helping, so the problem now carries until it is resolved.
+    """
+    for text in [message, *reversed(list(earlier)[-3:])]:
+        text = text if isinstance(text, str) else ""
+        if STATE_RESOLVED.search(text):
+            return False
+        if STATE_ACTIVE_PROBLEM.search(text):
+            return True
+    return False
 
 
 def state_native_fields(values):

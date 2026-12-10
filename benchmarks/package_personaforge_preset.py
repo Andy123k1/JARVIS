@@ -81,7 +81,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.5.0\n"""',
+        'version: 0.5.1\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -788,6 +788,23 @@ def build_050_update():
     return render_update(config, "personaforge_050_update.js.in")
 
 
+def build_051_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.5.1\nimport re",
+        *top_level(integrations / "personaforge_state.py", "STATE_ACTIVE_PROBLEM", "STATE_RESOLVED",
+                   "state_active_problem"),
+        *top_level(integrations / "personaforge_delivery.py", "jarvis_state", "_deliver"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.5.0", "def jarvis_state(", "def state_turn(", "def state_lines(", "async def _deliver(",
+        "STATE_NOTE_PREFIX = ", "class Filter("]}
+    return render_update(config, "personaforge_051_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -803,6 +820,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-051", action="store_true",
+                        help="write the in-place update from the installed 0.5.0 to 0.5.1 (problems carry over messages)")
     update.add_argument("--update-to-050", action="store_true",
                         help="write the in-place update from the installed 0.4.11 to 0.5.0 (JARVIS's own state)")
     update.add_argument("--update-to-0411", action="store_true",
@@ -910,6 +929,8 @@ def main():
         output = build_049_update()
     elif args.update_to_0410:
         output = build_0410_update()
+    elif args.update_to_051:
+        output = build_051_update()
     elif args.update_to_050:
         output = build_050_update()
     elif args.update_to_0411:

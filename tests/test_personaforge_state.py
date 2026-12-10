@@ -74,6 +74,13 @@ def test_recurrence_builds_and_strong_line():
         assert state.state_active_problem(message), message
     for message in ("I'm sick of fixing this server", "slow down a bit", "it works now", "", None):
         assert not state.state_active_problem(message), message
+    # The live 0.5.0 chat: the problem carries over messages that do not repeat it, until it is resolved.
+    earlier = ["hey jarvis", "The NAS dropped off again."]
+    assert state.state_active_problem("Ugh, same thing as last week, this is getting old.", earlier)
+    assert state.state_active_problem("I'm sick of fixing this server.", earlier + ["Ugh, this is getting old."])
+    assert not state.state_active_problem("I'm sick of fixing this server.", earlier + ["OK it's back up now."])
+    assert not state.state_active_problem("Sick of it.", ["The NAS dropped off overnight. It's back now, third time."])
+    assert not state.state_active_problem("Sick of it.", ["Plex crashed.", "a", "b", "c"])  # only the last three
 
 
 def test_correction_takes_precedence():
