@@ -43,7 +43,7 @@ OWNER_WANT = {"a straight answer": "answer", "advice or steps": "advice", "JARVI
 NEEDS = ("answer", "advice", "action", "support", "space", "banter", "heard")
 INTENSITIES = ("low", "medium", "high")
 READER_MOODS = ("neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low")
-_READER = {"key": None, "prompt": None, "count": 0, "skipped": 0}
+_READER = {"key": None, "prompt": None, "count": 0, "skipped": 0, "timeout": 2.5}
 
 # Copied from benchmarks/perception_set.json: the fictional messages the owner labelled (no labels here).
 READER_ITEMS = [{'id': 1, 'context': [], 'message': "Morning JARVIS, how's it going?"},
@@ -230,8 +230,16 @@ def examples_block(frame, examples):
             " each new message on its own merits:\n\n" + "\n\n".join(lines) + "\n\n")
 
 
-def set_reader(text, limit, frame, feedback_rules):
-    """Build the reader prompt from the setting once per change. No valid examples leaves the earlier mood call."""
+def set_reader(text, limit, frame, feedback_rules, timeout=2.5):
+    """Build the reader prompt from the setting once per change. No valid examples leaves the earlier mood call.
+
+    The timeout (seconds, kept within 1-8) bounds each reading; warm readings take about 1.3-1.7 s, and the first
+    message after the model has been unloaded needs longer.
+    """
+    try:
+        _READER["timeout"] = min(8.0, max(1.0, float(timeout)))
+    except (TypeError, ValueError):
+        _READER["timeout"] = 2.5
     key = (text, limit)
     if _READER["key"] == key:
         return _READER

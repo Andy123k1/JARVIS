@@ -116,7 +116,7 @@ async def _reader_mood(request, text):
     started = time.monotonic()
     diagnostics = {"mood_error": None, "reader": "examples", "reader_examples": _READER.get("count")}
     try:
-        async with asyncio.timeout(2.5):
+        async with asyncio.timeout(_READER.get("timeout") or 2.5):
             url, index = await get_ollama_url(request, "qwen3:14b")
             configs = await Config.get("ollama.api_configs", {})
             config = resolve_api_config(configs, index, url)

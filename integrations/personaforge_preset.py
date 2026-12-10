@@ -45,6 +45,8 @@ class Filter:
         # The owner's private perception labels (JSON); never committed. Empty keeps the earlier mood call.
         perception_examples: str = ""
         perception_max_examples: int = 100
+        # Seconds the reader may take (1-8); the first message after the model unloads needs about 3-4 s.
+        perception_timeout: float = 4.0
 
     def __init__(self, *, personality=None, compact=None):
         self.valves = self.Valves()
@@ -57,7 +59,7 @@ class Filter:
         body = own_system_prompt(body, __metadata__, __model__)
         try:
             set_reader(self.valves.perception_examples, self.valves.perception_max_examples, recent_context,
-                       FEEDBACK_RULES)
+                       FEEDBACK_RULES, self.valves.perception_timeout)
         except Exception:  # A bad setting leaves the earlier mood call in place.
             pass
         await load_pilot_rules(__user__, __metadata__, __model__)
