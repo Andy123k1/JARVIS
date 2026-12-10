@@ -67,8 +67,8 @@ def test_recurrence_builds_and_strong_line():
     assert "user_frustrated_recurring" in second["history"][-1]["reasons"]
     assert "picking it up tomorrow" in state.state_line(second["values"], BASE)
     guidance, late = state.state_lines(second["values"], BASE)
-    assert guidance is None and late.startswith("JARVIS is concerned") and "In this reply, acknowledge" in late
-    assert "no troubleshooting steps" in late and "help with that instead" in late
+    assert guidance is None and late.startswith("JARVIS is concerned") and "in this reply, acknowledge the run" in late
+    assert "no troubleshooting steps" in late and "always comes first" in late and "exactly as verified" in late
     again = state.state_lines(second["values"], BASE, break_offered=True)[1]
     assert again == "JARVIS is concerned for the user: stay composed and leave out humour."
     down = state.state_lines(second["values"], BASE, active_problem=True)[1]

@@ -63,3 +63,13 @@ In fed_up's frustrated and outage states the state has seen two frustrated turns
   Pilot only through the user's messages, which the code catches; the wording must still be safe before
   status tools arrive. Two candidates (PLAN_A facts first then branch, PLAN_B broken service first) go to
   both probes next.
+
+## Probe 6 and live replay 3 (candidates PLAN_A facts-first, PLAN_B broken-service-first)
+- Outage only in this turn's facts: PLAN_A suggested stopping 7/8, PLAN_B 8/8 (offering to note and resume
+  tomorrow; two said "I will note"/"I will stay with you"). Neither wording holds the suggestion back.
+- Recurring frustration, nothing down: both suggested a break 8/8 and kept the turn's fact 8/8 (the 0.5.2 draft
+  wording dropped it 8/8).
+- Live replay (resolved): both 12/12 break with an offer to note where things stand, no steps, no promises;
+  closing offers PLAN_A 10/12, PLAN_B 6/12.
+- Decision: ship PLAN_B (facts kept, fewer closing offers). The outage safeguard is the code gate on the user's
+  recent messages; no Pilot tool reports service state yet, and the check must be re-run before one does.

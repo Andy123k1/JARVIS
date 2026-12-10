@@ -180,18 +180,21 @@ def state_lines(values, base, active_problem=False, break_offered=False):
                     " Something is broken right now: help with it now, one step at a time, and do not suggest stopping"
                     " for the night.")
     elif concern >= STATE_STRONG_AT and not break_offered:
-        # Measured: "offer to take something off their plate" read as an invitation to promise checks; a conditional
-        # break line ("if nothing is down ... only when nothing is down, suggest ...") worked in hand-built probes but
-        # never live, where the guarded-mood note, the standing rules and the capability line all pull towards
-        # troubleshooting (replay: 0/8). Worded as this reply's plan it gave 12/12 with every live note in place.
-        # The code has already ruled out a broken service in the user's recent messages; the bracket covers one
-        # that only this turn's facts or a tool result reveal.
+        # Measured (results/state_m3.md): "offer to take something off their plate" read as an invitation to promise
+        # checks; a conditional break line worked in hand-built probes but never live, where the mood note, the
+        # standing rules and the capability line pull towards troubleshooting (replay 0/8). Worded as the reply's
+        # plan it gave 12/12 live, and this version keeps the turn's facts (8/8; the shorter plan dropped them 8/8).
+        # Qwen does not honour the "something down comes first" clause once a break is on the table (probes 5-6:
+        # 15 of 16 suggested stopping while this turn's facts showed the server down). The code is the safeguard:
+        # this line is only sent when no recent user message reports something broken. No Pilot tool reports
+        # service state yet; before one does, this must be re-measured (PERSONALITY_ARCHITECTURE.md, M3).
         late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
-                    " In this reply, acknowledge the run of trouble in one sentence, then suggest leaving the rest for"
-                    " tonight and picking it up tomorrow, and offer to note where things stand so nothing is lost. Give"
-                    " no troubleshooting steps this time unless the user asks for them, and do not promise to look into"
-                    " or check anything. (If this turn's verified facts or a tool result show something down, help with"
-                    " that instead.)")
+                    " Something down or failing right now always comes first: if this turn's verified facts or a tool"
+                    " result show one, say so plainly and help with it, and do not suggest stopping. Otherwise, in this"
+                    " reply, acknowledge the run of trouble in one sentence and mention any facts of this turn exactly"
+                    " as verified, then suggest leaving the rest for tonight and picking it up tomorrow, and offer to"
+                    " note where things stand so nothing is lost; give no troubleshooting steps unless the user asks,"
+                    " and do not promise to look into or check anything.")
     elif concern >= STATE_SHOW_AT:
         late.append("JARVIS is concerned for the user: stay composed and leave out humour.")
     if values["satisfaction"] - base["satisfaction"] >= STATE_SHOW_AT:

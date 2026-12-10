@@ -276,7 +276,7 @@ Carried forward:
 - **Storage:** state is per user. It is stored as numbers and timestamps only in a small private file in Open WebUI's data directory, so it survives restarts. It is never written to Honcho and has a reset command.
 - The user-mood carry moves onto the same decay helper.
 - **Behavioural mapping:** state deviations from baseline become compact lines. Measured placement (state probes 1–4, [results](benchmarks/results/state_m3.md)): concern and satisfaction go after the latest user message, where they change the reply; curiosity and brevity stay in the guidance. For example:
-  - high concern: composure, less humour; when nothing is down, suggest leaving the rest for tomorrow and offer to note where things stand (never while something is broken);
+  - high concern: composure, less humour; when nothing is down, suggest leaving the rest for tomorrow and offer to note where things stand, once per chat. Qwen 14B does not hold back the suggestion when only the turn's facts show an outage (probes 5–6), so the code decides: the line is sent only when no recent user message reports something broken. **Before any service-status tool is attached to the Pilot, re-run the outage check (probe 5) with that tool's real results and gate the line on them;**
   - high curiosity: one relevant question or deeper look;
   - high satisfaction after verified work: acknowledge the shared result;
   - low engagement: briefer.
