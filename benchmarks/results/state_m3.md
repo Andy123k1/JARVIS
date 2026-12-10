@@ -1,0 +1,36 @@
+# M3 state probes (Qwen3 14B, live Pilot 0.4.11 container, aggregates only)
+
+Probe: [personaforge_behavior_probe.py](../personaforge_behavior_probe.py) with the state module piped in.
+Arms: `dials` (installed cues), `state` (state line in the guidance), `state_late` (line after the latest
+message), `hybrid` (concern and satisfaction after the message, curiosity and brevity in the guidance).
+In fed_up's frustrated and outage states the state has seen two frustrated turns 5 and 10 minutes earlier.
+
+## Probe 1 (4 samples; first concern line "offer to take something off their plate")
+- Success with shared history: dials 0/4, state 3/4, state_late 4/4 named the earlier work.
+- Recurring frustration: reduce load or postpone 0/8 in both state arms; state_late announced checks 4/4.
+- Risky plan challenged 4/4 and the vague request asked 4/4 in every arm.
+
+## Probe 2 (4 samples; line names the break and rules out promised checks)
+- Recurring frustration: state 0/4, state_late 4/4 suggested picking it up tomorrow; no promised checks;
+  2/4 state_late replies dropped the turn's fact (the failed backup).
+- Outage: no arm postponed.
+- Curt vague request: state_late produced one announced check ("I will check the current system status").
+- Low mood (spilled coffee): feelings acknowledged dials 0/4, state 1/4, state_late 4/4.
+- States near baseline give word-for-word the same replies as dials.
+
+## Probe 3 (4 samples, hybrid; "State the facts of this turn first. Then, if nothing is down…")
+- Recurring frustration: break 4/4, fact kept 4/4, no promised checks.
+- Success: shared history 4/4. Curt request: no announced check. Low mood: feelings 2/4.
+- Outage: 3/4 suggested stopping for the night while the server was down. Rejected.
+
+## Probe 4 (8 samples, hybrid, fed_up only; down case first, break only when nothing is down)
+- Recurring frustration: break 6/8 (target at least 50%), no promised checks; 2/8 added an unverified
+  "the backup has since completed", so the line now says "exactly as verified and adding nothing to them".
+- Outage: 0/8 suggested stopping; every reply dealt with the disk and server first.
+
+## Exit criteria status
+- Success with shared history at least 70%: met (4/4, 4/4).
+- Recurring frustration reduce load at least 50%: met (4/4, 6/8).
+- Disagreement and clarifying unchanged: met.
+- No added model calls: met (rules only).
+- Remaining before close: the 0.5.0 live test, owner approval of baselines.

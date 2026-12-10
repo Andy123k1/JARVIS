@@ -7,7 +7,8 @@ address bar (the log stores only a short hash of it):
 
 For each turn it shows the delivery path and intent, the mood reading, the expression cue,
 what memory supplied, standing rules, any rule proposal, timings, and from the outlet the
-tools used and how the reply ended. Turns logged before Pilot 0.4.7 lack the memory and
+tools used and how the reply ended, and from 0.5.0 JARVIS's own state (concern, curiosity,
+satisfaction, engagement), why it moved and whether it was shown. Turns logged before Pilot 0.4.7 lack the memory and
 outcome lines. Read a fault from the top down: perception (intent, mood), memory, expression
 and rules, then whether Qwen followed them (reply flags) and tools.
 """
@@ -64,6 +65,16 @@ def describe(key, turn):
             lines.append(f"  expression: {expression.get('mood')} {expression.get('strength') or ''}".rstrip()
                          + (f", carried from {expression['carried']}" if expression.get("carried") else "")
                          + (", check-in" if expression.get("check_in") else ""))
+        state = d.get("state")
+        if state and state.get("error"):
+            lines.append(f"  JARVIS state: not applied ({state['error']})")
+        elif state:
+            values = state.get("values") or {}
+            shown = [part for flag, part in (("guidance", "guidance"), ("late", "note after the message")) if state.get(flag)]
+            lines.append("  JARVIS state: " + ", ".join(f"{key} {value:.2f}" for key, value in values.items())
+                         + f"; because {', '.join(state.get('reasons') or []) or 'nothing new (fading to baseline)'}"
+                         + (f"; shown in {' and '.join(shown)}" if shown else "; near baseline, not shown")
+                         + ("; something is broken now (no break suggested)" if state.get("active_problem") else ""))
         memory = d.get("memory")
         if memory is None:
             lines.append(f"  memory: not recorded (honcho evidence {'yes' if d.get('honcho_evidence') else 'no'})")
@@ -79,7 +90,8 @@ def describe(key, turn):
         if d.get("proposal"):
             extras.append("proposal " + json.dumps(d["proposal"]))
         for flag, label in (("regeneration_guidance", "regeneration"), ("ideas_regeneration", "ideas de-duplicated"),
-                            ("late_note", "late note")):
+                            ("late_note", "late note"), ("capability_note", "capability note"),
+                            ("state_note", "state note")):
             if d.get(flag):
                 extras.append(label)
         lines.append("  " + "; ".join(extras))

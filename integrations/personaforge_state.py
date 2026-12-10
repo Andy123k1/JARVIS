@@ -177,9 +177,10 @@ def state_lines(values, base, active_problem=False):
         # Measured: "offer to take something off their plate" read as an invitation to promise checks and never
         # suggested a break. Naming the break fixed that; "state the facts first. Then, if nothing is down..." also
         # made 3 of 4 replies suggest a break while the server was down, so the down case now comes first and the
-        # break is offered only when nothing is.
+        # break is offered only when nothing is. Probe 4: 6/8 break, 0/8 stops during an outage, but 2/8 invented
+        # "the backup has since completed", hence "exactly as verified".
         late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
-                    " Give this turn's facts first. If those facts show anything down, failing or broken right now,"
+                    " Give this turn's verified facts first, exactly as verified and adding nothing to them. If those facts show anything down, failing or broken right now,"
                     " help with that now and do not suggest stopping. Only when nothing is down or urgent, suggest"
                     " leaving the rest for tonight and picking it up tomorrow, and offer to note where things stand;"
                     " do not promise to look into or check anything.")

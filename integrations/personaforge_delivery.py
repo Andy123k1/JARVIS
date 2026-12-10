@@ -26,6 +26,8 @@ from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
 )
+from integrations.personaforge_runtime import PROFILE
+from integrations.personaforge_state import state_active_problem, state_baselines, state_lines, state_turn
 
 
 PILOT_LOG = logging.getLogger("jarvis_pilot")
@@ -140,6 +142,57 @@ def add_late_note(message, intent, mood_cue=None, cue=None):
     return True
 
 
+# M3: JARVIS's own state (integrations/personaforge_state.py). Concern and satisfaction are repeated after the latest
+# user message, where they change the reply; brevity and curiosity sit in the guidance (state probes 1-4).
+STATE_NOTE_PREFIX = "(JARVIS's state for this reply: "
+_STATE_BASE = {}
+_LAST_OUTCOME = {}  # chat -> the previous reply's tool summary, read once by the next turn's state
+
+
+def state_base():
+    """Baselines from the profile; the inline Pilot carries the profile as ROLE."""
+    if "base" not in _STATE_BASE:
+        role = globals().get("ROLE") or json.loads(PROFILE.read_text(encoding="utf-8"))
+        _STATE_BASE["base"] = state_baselines(role)
+    return _STATE_BASE["base"]
+
+
+def remember_outcome(chat_id, tools, failures):
+    if not isinstance(chat_id, str) or not chat_id:
+        return
+    _LAST_OUTCOME.pop(chat_id, None)
+    _LAST_OUTCOME[chat_id] = {"tools": tools, "tool_failures": failures}
+    while len(_LAST_OUTCOME) > 256:
+        del _LAST_OUTCOME[next(iter(_LAST_OUTCOME))]
+
+
+def jarvis_state(metadata, reading, intent, text, regenerating):
+    """Advance this user's state for the turn; returns (guidance, late, log summary). Never raises."""
+    try:
+        user_id, base = metadata.get("user_id"), state_base()
+        if not isinstance(user_id, str) or not user_id:
+            return None, None, {"error": "no_user"}
+        outcome = _LAST_OUTCOME.pop(metadata.get("chat_id"), None)
+        # A regenerated reply answers the same message again, so it must not count that message twice.
+        values, reasons = state_turn(user_id, base, None if regenerating else reading,
+                                     None if regenerating else intent, "" if regenerating else text,
+                                     None if regenerating else outcome)
+        active = state_active_problem(text)
+        guidance, late = state_lines(values, base, active)
+        return guidance, late, {"values": values, "reasons": reasons, "active_problem": active,
+                                "guidance": bool(guidance), "late": bool(late)}
+    except Exception as error:  # The state is an addition; any failure leaves the reply as it was.
+        return None, None, {"error": f"{type(error).__name__}: {str(error)[:120]}"}
+
+
+def add_state_note(message, late):
+    content = message.get("content")
+    if not late or message.get("role") != "user" or not isinstance(content, str) or STATE_NOTE_PREFIX in content:
+        return False
+    message["content"] = f"{content}\n\n{STATE_NOTE_PREFIX}{late})"
+    return True
+
+
 _INTENT_CACHE = {}
 INTENT_TTL = 6 * 3600
 
@@ -240,7 +293,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
 
     reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
-    mood_cue = expression = rule_cue = None
+    mood_cue = expression = rule_cue = state_guidance = state_late = None
     if not reasons:
         first, last = messages[0], messages[-1]
         # The mood call runs beside the intent call; its own diagnostics come back with the reading.
@@ -272,6 +325,9 @@ async def _deliver(body, metadata, model, request, personality, compact):
             reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
         ) if intent != "urgent" and not answered else (None, None)
         note["expression"] = expression
+        # A bare answer to a rule question says nothing new about the user, so the state only decays on it.
+        state_guidance, state_late, note["state"] = jarvis_state(
+            metadata, None if answered else reading, intent, last["content"], regenerating)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             cue = COMPACT_DELIVERY[intent]
@@ -288,6 +344,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
             add_late_note(last, intent, mood_cue, cue)
             add_rules_note(last)
             add_feedback_note(last, rule_cue)
+            if intent != "urgent" and not offered and not answered:  # Compact replies are already brief and ask nothing.
+                add_state_note(last, state_late)
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
@@ -302,11 +360,18 @@ async def _deliver(body, metadata, model, request, personality, compact):
         guidance += "\n" + rules
         if messages:
             add_rules_note(messages[-1])
-    if messages and reasons == ["intent=help"]:  # Measured on help turns; a late note on ideas reduced variety.
+    if state_guidance:
+        guidance += "\n" + state_guidance
+    # The strong concern line suggests a break and rules out promised checks itself; the capability note asks for
+    # things to try, which would contradict it, so the two are not sent together.
+    breaking = bool(state_late) and "picking it up tomorrow" in state_late
+    if messages and reasons == ["intent=help"] and not breaking:  # Measured on help turns; ideas lost variety.
         add_capability_note(messages[-1])
     if rule_cue and messages:
         guidance += "\n" + rule_cue
         add_feedback_note(messages[-1], rule_cue)
+    if messages and not rule_cue:
+        add_state_note(messages[-1], state_late)
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
@@ -331,11 +396,12 @@ def log_outcome(body):
     calls = [item for item in items if item.get("type") == "function_call"]
     results = [item for item in items if item.get("type") == "function_call_output"]
     content = reply.get("content") if isinstance(reply.get("content"), str) else ""
+    failures = sum(1 for item in results if item.get("status") in ("failed", "error", "incomplete") or item.get("error"))
+    remember_outcome(body.get("chat_id"), [str(item.get("name"))[:60] for item in calls][:8], failures)
     PILOT_LOG.warning("JARVIS Pilot outcome %s", json.dumps({
         "at": _now(), "chat": short_id(body.get("chat_id")), "turn": short_id(reply.get("id") or body.get("id")),
         "tools": [str(item.get("name"))[:60] for item in calls][:8], "tool_results": len(results),
-        "tool_failures": sum(1 for item in results if item.get("status") in ("failed", "error", "incomplete")
-                             or item.get("error")),
+        "tool_failures": failures,
         "reply_chars": len(content), "sir": bool(re.search(r"\bsir\b", content, re.I)),
         "ends_with_question": content.rstrip().endswith("?"),
     }))
@@ -364,6 +430,8 @@ def _log_delivery(body, metadata, path, reasons, started):
         "feedback": (note.get("reading") or {}).get("feedback"), "proposal": note.get("proposal"),
         "rule_note": bool(messages) and FEEDBACK_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "capability_note": bool(messages) and CAPABILITY_NOTE in str(messages[-1].get("content") or ""),
+        "state": note.get("state"),
+        "state_note": bool(messages) and STATE_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "last_role": messages[-1].get("role") if messages and isinstance(messages[-1], dict) else None,
         "message_count": len(messages),
         "system_messages": sum(

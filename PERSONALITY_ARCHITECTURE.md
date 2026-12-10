@@ -143,8 +143,8 @@ Each milestone ships as one or more Pilot updates with an in-place updater, back
 | Milestone | Pilot | Builds | Owner work | Est. sessions |
 | --- | --- | --- | --- | --- |
 | M1 Baseline and observability | 0.4.7 | Live behaviour baseline, decision log, "why" report, log retention | Run the probe; approve log retention | 1 |
-| M2 Perception v2 | 0.5.x | Annotation kit, perception comparison, new reading fields | Label about 60 messages; approve a CPU test container | 2 |
-| M3 JARVIS state and regulation | 0.6.x | Bounded internal state, graded inertia and decay, restart persistence | Approve trait baselines | 2 |
+| M2 Perception v2 | 0.4.8–0.4.11 (shipped) | Annotation kit, perception comparison, new reading fields | Label about 60 messages; approve a CPU test container | 2 |
+| M3 JARVIS state and regulation | 0.5.x | Bounded internal state, graded inertia and decay, restart persistence | Approve trait baselines | 2 |
 | M4 Selective appraisal | 0.7.x | Structured PersonaForge appraisal on selected turns | Live test | 2 |
 | M5 Relationship layer and pattern proposals | 0.8.x | Directional Honcho read, relationship settings, proposals from recurring feedback | Review settings and sources | 2 |
 | M6 Tendencies, judgement and in-chat initiative | 0.9.x | Expression versus tendency dials, strategy and tool-strategy guidance, bounded initiative | Live test | 2 |
@@ -261,7 +261,7 @@ Carried forward:
 - removing test content stored in Honcho while the memory gate was on during testing;
 - growing the examples from the owner's real chats.
 
-#### M3 — JARVIS state and regulation (Pilot 0.6.x)
+#### M3 — JARVIS state and regulation (Pilot 0.5.x)
 
 - `integrations/personaforge_state.py` keeps the state in PersonaForge's own `DynamicState`, loaded from the profile:
   - **Dimensions:** concern, curiosity, satisfaction and engagement, each bounded to [0, 1]. Engagement maps to the native `energy_level` and the state sets the native `current_mood` label; the other three are the only added fields. The native keyword updater is not used.
@@ -275,8 +275,8 @@ Carried forward:
 - **History:** the last 50 state changes, numbers and reasons only, shown by the why-report.
 - **Storage:** state is per user. It is stored as numbers and timestamps only in a small private file in Open WebUI's data directory, so it survives restarts. It is never written to Honcho and has a reset command.
 - The user-mood carry moves onto the same decay helper.
-- **Behavioural mapping:** state deviations from baseline become one compact line before generation. For example:
-  - high concern: composure, less humour, offer to take work off the user;
+- **Behavioural mapping:** state deviations from baseline become compact lines. Measured placement (state probes 1–4, [results](benchmarks/results/state_m3.md)): concern and satisfaction go after the latest user message, where they change the reply; curiosity and brevity stay in the guidance. For example:
+  - high concern: composure, less humour; when nothing is down, suggest leaving the rest for tomorrow and offer to note where things stand (never while something is broken);
   - high curiosity: one relevant question or deeper look;
   - high satisfaction after verified work: acknowledge the shared result;
   - low engagement: briefer.
