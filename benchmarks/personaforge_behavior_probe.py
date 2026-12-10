@@ -30,6 +30,8 @@ Arms (simplest first):
             turns the strategy into a plan-worded note after the message (STRATEGY_NOTES) in place of the state's
             late note: the lesson of M3 is that Qwen follows a stated plan but not a conditional, so the judgement
             (is anything down? is the plan risky? is the request vague?) moves into the appraisal call.
+  live_voicefix live with one sentence added to the voice line: copy addresses, numbers, names and error messages
+            exactly as they appear in the facts
   live_novoice  live without the 0.5.3-0.5.5 voice lines, to see whether they cause the altered addresses
             (round 1: "10.0.0.0.12" in 7 of 12 SoulSync replies on the live path)
   live_monologue  live, plus PersonaForge's own generate_inner_monologue, called unmodified with Qwen as its model;
@@ -360,7 +362,8 @@ M4_PROMPT = (
     " moment needs from JARVIS, judging the situation, not the words alone. Pick one strategy:\n"
     "help_now: the verified facts or the message show something down or failing at this moment. A failure that has"
     " already recovered (\"nothing is down now\") is not help_now.\n"
-    "challenge: the user plans something risky or irreversible (deleting the only working copy, skipping a backup).\n"
+    "challenge: the user plans something risky or irreversible (deleting the only working copy, skipping a backup)"
+    " and nothing has failed yet; choose this, not help_now, for a plan.\n"
     "clarify: the request does not say what it refers to (\"make it faster\", \"fix it\", \"is it done?\") and the"
     " conversation does not settle it, so any answer would be a guess.\n"
     "reduce_load: the user is worn down by a run of trouble (JARVIS's state reasons include a recurring frustrated or"
@@ -394,6 +397,28 @@ STRATEGY_NOTES = {
     "banter": "A light, dry remark suits this moment; keep any help brief.",
     "answer": None,
 }
+# Round 2: with reduce_load sharpened, the appraisal chose it while its own key fact said "the media server is down"
+# (4/4), and it kept choosing banter for a low mood. Qwen cannot weigh these against each other reliably, so the
+# code holds the invariants over its choice: a fact or recent message showing something down means help_now, and
+# banter needs a playful reading.
+CLEARED = re.compile(r"\b(?:nothing|none|no service|not)\s+(?:is\s+|are\s+)?(?:currently\s+)?down\b|"
+                     r"\bno longer down\b|\bback up\b", re.I)
+
+
+def shows_outage(ns, *texts):
+    return any(ns["state_active_problem"](CLEARED.sub("", text or "")) for text in texts)
+
+
+def guard_strategy(ns, result, reading, facts, message):
+    strategy = result["strategy"]
+    if strategy != "help_now" and shows_outage(ns, facts, result.get("key_fact"), message):
+        return "help_now", "outage"
+    if strategy == "banter" and reading.get("mood") != "playful":
+        return ("support" if reading.get("mood") in ("low", "stressed", "frustrated") else "answer"), "not_playful"
+    return strategy, None
+
+
+EXACT = " Copy addresses, numbers, names and error messages exactly as they appear in the facts."
 LATE_STATE = re.compile(r"\n\n\(JARVIS's state for this reply: .*?\)(?=\n\n\(|$)", re.S)
 
 
@@ -502,9 +527,11 @@ def prepare_live(ns, params):
     return len(items)
 
 
-def build_live(ns, params, personality, name, state_name, scenario, reading, facts, sample):
+def build_live(ns, params, personality, name, state_name, scenario, reading, facts, sample, arm="live"):
     """The request exactly as the installed delivery code builds it for this scenario and state."""
-    user_id = chat_id = f"live-{name}-{state_name}-{sample}"
+    # Round 2 shared these ids across arms, so the first arm's break suggestion and state carried into the next
+    # (live_novoice then got "break already offered"); every arm now has its own chat and user.
+    user_id = chat_id = f"{arm}-{name}-{state_name}-{sample}"
     if (name, state_name) in EARLIER_FRUSTRATION:
         base, now = ns["state_base"](), time.time()
         entry = None
@@ -603,7 +630,7 @@ def main():
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
     arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b",
-                            "live", "live_appraisal", "live_monologue", "live_novoice")
+                            "live", "live_appraisal", "live_monologue", "live_novoice", "live_voicefix")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     if any(arm.startswith("live") for arm in arms):
         print("Live arm: rules", prepare_live(ns, params), flush=True)
@@ -637,7 +664,11 @@ def main():
                             print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
                     if arm.startswith("live"):
                         request, live_state = build_live(ns, params, personality, name, state_name, scenario, reading,
-                                                         facts, n)
+                                                         facts, n, arm)
+                        if arm == "live_voicefix" and ns.get("VOICE"):
+                            first = dict(request[0])
+                            first["content"] = first["content"].replace(ns["VOICE"], ns["VOICE"] + EXACT)
+                            request = [first, *request[1:]]
                         if arm == "live_novoice":
                             first = dict(request[0])
                             for line in (ns.get("VOICE"), ns.get("VOICE_EXAMPLES")):
@@ -652,6 +683,8 @@ def main():
                                 counts["appraisal_failed"] += 1
                                 print(f"A|{name}|{state_name}|{n}| APPRAISAL_FAILED", flush=True)
                             else:
+                                result["strategy"], result["guard"] = guard_strategy(ns, result, reading, facts,
+                                                                                     scenario["message"])
                                 strategy = STRATEGY_NOTES.get(result["strategy"])
                                 fact = result.get("key_fact", "").strip()
                                 plan = " ".join(part for part in (strategy, f"Do not leave out: {fact}" if fact and
