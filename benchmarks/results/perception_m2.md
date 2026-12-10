@@ -120,3 +120,37 @@ The specialists are about 30 times faster but far less accurate:
 
 Decision: no specialist classifier. Mood stays with the Qwen reader. Clean up with
 `pct exec 107 -- docker rmi python:3.12-slim`.
+
+## Fourth run: the fresh batch (7937791, 2026-12-09)
+
+Items 61–100 were written after the first three runs, labelled by the owner (prefilled; he changed 6 of 40) and
+never used as examples. They are the clean test. Candidate4 uses all 60 of the owner's labels on items 1–60 as
+examples (private file, piped in); candidate3 uses the 30 odd-numbered ones.
+
+| fresh batch, 40 items | installed | candidate2 | candidate3 | candidate4 |
+|---|---|---|---|---|
+| mood | 75% | 80% | 80% | **82%** |
+| intent (installed) / want, seven options | 68% | 40% | 72% | **72%** |
+| want grouped (task / light / feelings / back off) | not measured | 78% | 82% | **85%** |
+| feelings reply where the owner wanted something else | not measured | 1 | 3 | **1** |
+| intensity exact | not measured | 85% | 82% | **88%** |
+| sarcasm hits / false alarms | not measured | 3 of 4 / 1 | 3 of 4 / 2 | 3 of 4 / 2 |
+| confident mistakes | 5 | 1 | 1 | **1** |
+| latency per call (items 29–100, warm) | ~0.5 s mood + ~0.14 s intent | ~0.8 s | ~0.81 s | ~0.85 s |
+
+For reference, Claude's own prefilled guesses matched 90% of the owner's mood and want labels on this batch. They
+were written with his earlier labels in view, and he accepted most of them, so they are not a fair test, but they give
+a rough sense of how far apart two careful readers stay.
+
+The candidate4 misses on the fresh batch:
+- sarcasm about a mishap that the owner reads as playful (#64, #97);
+- "do something" read as "answer" or "banter" (#63, #69, #70, #74);
+- plain statements and corrections where the mood is a coin-flip (#68, #71, #72, #78);
+- a sarcastic "Thanks, that's exactly what I needed." with no earlier turn (#94), which no reader caught.
+
+Doubling the examples from 30 to 60 cost about 0.04 s per call (the prompt prefix is cached) and helped intensity and
+grouped want slightly.
+
+Decision: candidate4's reader is the best measured and goes into the next Pilot update in place of the mood call. The
+owner's examples are private, so the Pilot reads them from a private store, never from the repository. Live chats
+become the ongoing test.

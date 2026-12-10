@@ -551,7 +551,7 @@ Owner-confirmed scope (2026-12-06). Each item maps to the layers in [PERSONALITY
 
 ## Next action
 
-Owner gate (2026-12-09): server integrations wait until the personality layer passes acceptance (M8) and the first fine-tuned model is accepted or documented (M10). Follow the implementation roadmap in PERSONALITY_ARCHITECTURE.md. M2: three perception runs scored ([results](benchmarks/results/perception_m2.md)); candidate3, which uses the owner's examples, is best. The CPU specialists (37–60% held-out mood, 10 sarcasm false alarms) are dropped. Next: the owner labels the fresh batch (items 61–100, prefilled in the private sheet); then one run scores installed, candidate2, candidate3 and candidate4 (all 60 examples) on it; then a Pilot update with the best reader.
+Owner gate (2026-12-09): server integrations wait until the personality layer passes acceptance (M8) and the first fine-tuned model is accepted or documented (M10). Follow the implementation roadmap in PERSONALITY_ARCHITECTURE.md. M2: three perception runs scored ([results](benchmarks/results/perception_m2.md)); candidate3, which uses the owner's examples, is best. The CPU specialists (37–60% held-out mood, 10 sarcasm false alarms) are dropped. Fresh batch (items 61–100, the clean test): installed mood 75% with 5 confident mistakes; candidate4 (all 60 owner examples) mood 82%, want 72%, grouped want 85%, intensity 88%, 1 confident mistake, 1 unwanted feelings reply, ~0.85 s. Next: Pilot update replacing the mood call with candidate4's reader, with the examples read from a private store.
 
 ## Session log template (append per session)
 - Date / night / actual labor:
