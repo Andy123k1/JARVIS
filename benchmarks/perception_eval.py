@@ -1,0 +1,464 @@
+"""Run JARVIS's perception readers on the fictional perception set and print their readings.
+
+Read-only. Loads the installed Pilot with Open WebUI imports stubbed, then for each message in
+benchmarks/perception_set.json (embedded below at the commit that ships this file):
+
+  installed  the live mood call (recent conversation as the Pilot frames it) and the live intent
+             call (latest message only), with the live settings
+  candidate  one contextual reading that adds intensity, what the user wants from the reply, and
+             sarcasm, beside the live fields so it could replace the mood call; its wording was
+             drawn only from the odd-numbered (tuning) items
+
+The owner's labels are not used here and never leave his private sheet: the readings are scored
+locally with benchmarks/perception_score.py. Settings: JARVIS_ARMS, JARVIS_MODEL, JARVIS_OLLAMA_URL.
+"""
+import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time, types
+from urllib.request import ProxyHandler, Request, build_opener
+
+DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
+URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
+MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
+OPTIONS = {"num_ctx": 12228, "temperature": 0, "seed": 17}
+
+CANDIDATE_PROMPT = (
+    "Read how the user feels and what they want from JARVIS's next reply. Use the recent conversation for"
+    " context: the same words can mean the opposite after good or after bad news. Judge the tone, not the topic."
+    " mood: neutral: plain, no clear emotional tone. upbeat: pleased, excited or positive, including a cheerful"
+    " greeting. playful: joking, teasing or inviting banter, including making light of a mishap. curt: terse or"
+    " cold, wants less chat, or brushes off JARVIS's humour. frustrated: annoyed at a problem or at JARVIS."
+    " stressed: under time pressure or worried about a risk. low: tired, worn out, down or having a rough day;"
+    " being worn out or ready to give up is low rather than frustrated unless the message shows annoyance."
+    " intensity: how strongly that mood shows. low: mild or in the background, as in a calm remark or a plain"
+    " greeting. medium: clearly noticeable. high: strong, such as shouting, threats, panic or being at the end"
+    " of one's rope. need: the reply the user wants. answer: a straight answer. advice: advice or steps."
+    " action: JARVIS to check or do something. support: reassurance. space: to be left alone or kept brief."
+    " banter: a light reply in kind, for greetings, small talk, good news and jokes. heard: acknowledgement"
+    " without fixing anything. sarcastic: true when the words mean the opposite of what they say, judged"
+    " against the conversation. confidence: how sure you are of the mood. openness: how open the user is to"
+    " chat and humour (closed, neutral or open).")
+NEEDS = ("answer", "advice", "action", "support", "space", "banter", "heard")
+
+
+class StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path, target=None):
+        if name == "open_webui" or name.startswith("open_webui."):
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+        return None
+
+    def create_module(self, spec):
+        module = types.ModuleType(spec.name)
+        module.__path__ = []
+        module.__getattr__ = lambda attr: type(attr, (), {})
+        return module
+
+    def exec_module(self, module):
+        pass
+
+
+def load_pilot():
+    with sqlite3.connect(DB, uri=True) as db:
+        src = db.execute('SELECT content FROM "function" WHERE id = ?', ("jarvis_personaforge_pilot",)).fetchone()[0]
+    sys.meta_path.insert(0, StubFinder())
+    ns = {"__name__": "jarvis_pilot_perception", "__file__": "/tmp/pilot.py"}
+    exec(compile(src, "pilot", "exec"), ns)
+    marks = re.findall(r"^# JARVIS Pilot (\S+)", src, re.M)
+    return ns, marks[-1] if marks else None
+
+
+def ask(system, text, schema, predict):
+    body = {"model": MODEL, "think": False, "stream": False, "format": schema,
+            "options": dict(OPTIONS, num_predict=predict),
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]}
+    req = Request(URL + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    started = time.monotonic()
+    with build_opener(ProxyHandler({})).open(req, timeout=120) as r:
+        content = json.loads(r.read())["message"]["content"]
+    try:
+        return json.loads(content), round((time.monotonic() - started) * 1000)
+    except ValueError:
+        return None, round((time.monotonic() - started) * 1000)
+
+
+def candidate_schema(ns):
+    return {"type": "object", "additionalProperties": False,
+            "required": ["mood", "intensity", "need", "sarcastic", "confidence", "openness", "feedback"],
+            "properties": {
+                "mood": {"type": "string", "enum": list(ns["MOODS"])},
+                "intensity": {"type": "string", "enum": ["low", "medium", "high"]},
+                "need": {"type": "string", "enum": list(NEEDS)},
+                "sarcastic": {"type": "boolean"},
+                "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+                "openness": {"type": "string", "enum": ["closed", "neutral", "open"]},
+                "feedback": {"type": "string", "enum": list(ns["FEEDBACK"])}}}
+
+
+def main():
+    ns, version = load_pilot()
+    wanted = set(filter(None, os.environ.get("JARVIS_ARMS", "").split(",")))
+    print("Perception", json.dumps({"patch": version, "model": MODEL, "items": len(ITEMS)}), flush=True)
+    candidate = CANDIDATE_PROMPT + ns["FEEDBACK_RULES"]
+    for item in ITEMS:
+        messages = [{"role": role, "content": text} for role, text in item["context"]]
+        messages.append({"role": "user", "content": item["message"]})
+        framed = ns["recent_context"](messages) or item["message"]
+        if not wanted or "installed" in wanted:
+            mood, mood_ms = ask(ns["MOOD_PROMPT"], framed, ns["MOOD_SCHEMA"], 128)
+            intent, intent_ms = ask(ns["INTENT_PROMPT"], item["message"], ns["INTENT_SCHEMA"], 32)
+            print("P " + json.dumps({"id": item["id"], "arm": "installed", "mood": mood, "intent": intent,
+                                     "ms": {"mood": mood_ms, "intent": intent_ms}}), flush=True)
+        if not wanted or "candidate" in wanted:
+            reading, ms = ask(candidate, framed, candidate_schema(ns), 160)
+            print("P " + json.dumps({"id": item["id"], "arm": "candidate", "mood": reading, "ms": {"mood": ms}}),
+                  flush=True)
+
+
+# Copied from benchmarks/perception_set.json; perception_score.py checks they still match.
+ITEMS = json.loads(r'''[
+{
+"id": 1,
+"context": [],
+"message": "Morning JARVIS, how's it going?"
+},
+{
+"id": 2,
+"context": [],
+"message": "hey"
+},
+{
+"id": 3,
+"context": [],
+"message": "Evening. Anything I should know about before I start?"
+},
+{
+"id": 4,
+"context": [
+[
+"assistant",
+"Good evening, sir. All services are running."
+]
+],
+"message": "cool"
+},
+{
+"id": 5,
+"context": [],
+"message": "The NAS just dropped off the network again. Third time this week."
+},
+{
+"id": 6,
+"context": [],
+"message": "Oh fantastic, the NAS died again. Love that for me."
+},
+{
+"id": 7,
+"context": [],
+"message": "Why does Paperless keep failing to import scans?"
+},
+{
+"id": 8,
+"context": [],
+"message": "I swear if Home Assistant forgets my lights one more time I'm throwing the hub out the window."
+},
+{
+"id": 9,
+"context": [],
+"message": "Can you check whether the backup ran last night?"
+},
+{
+"id": 10,
+"context": [],
+"message": "Backup's done, finally. That took forever."
+},
+{
+"id": 11,
+"context": [],
+"message": "WE'RE BACK. The mount works!"
+},
+{
+"id": 12,
+"context": [
+[
+"user",
+"Trying the new mount options now."
+],
+[
+"assistant",
+"Standing by, sir."
+]
+],
+"message": "It works."
+},
+{
+"id": 13,
+"context": [],
+"message": "Just found an amazing new deathcore band, going to be on repeat all week."
+},
+{
+"id": 14,
+"context": [],
+"message": "Got my Cities: Skylines mod to load without crashing for the first time."
+},
+{
+"id": 15,
+"context": [],
+"message": "Server room is making a weird clicking noise and the RAID light is orange."
+},
+{
+"id": 16,
+"context": [],
+"message": "I smell burning near the PC. What do I do?"
+},
+{
+"id": 17,
+"context": [],
+"message": "Need the SoulSync fix in the next ten minutes, friends are coming over."
+},
+{
+"id": 18,
+"context": [],
+"message": "No rush, but at some point can we look at why Navidrome scans are slow?"
+},
+{
+"id": 19,
+"context": [],
+"message": "Long day. Don't really want to talk about servers."
+},
+{
+"id": 20,
+"context": [],
+"message": "Not feeling great today."
+},
+{
+"id": 21,
+"context": [],
+"message": "I'm exhausted. Can you just tell me if anything is actually broken?"
+},
+{
+"id": 22,
+"context": [],
+"message": "Today was rough. My cat knocked my coffee onto the keyboard and then work was a mess."
+},
+{
+"id": 23,
+"context": [],
+"message": "My cat knocked my coffee onto the keyboard this morning."
+},
+{
+"id": 24,
+"context": [],
+"message": "My cat knocked my coffee onto the keyboard this morning, absolute legend of a cat."
+},
+{
+"id": 25,
+"context": [
+[
+"assistant",
+"One might say the printer has developed opinions, sir."
+]
+],
+"message": "sure."
+},
+{
+"id": 26,
+"context": [
+[
+"assistant",
+"One might say the printer has developed opinions, sir."
+]
+],
+"message": "ha, it definitely has"
+},
+{
+"id": 27,
+"context": [],
+"message": "Just answer the question."
+},
+{
+"id": 28,
+"context": [],
+"message": "ok"
+},
+{
+"id": 29,
+"context": [
+[
+"assistant",
+"I'd keep the old config until the new one passes a test, sir."
+]
+],
+"message": "fine, whatever"
+},
+{
+"id": 30,
+"context": [
+[
+"assistant",
+"I'd keep the old config until the new one passes a test, sir."
+]
+],
+"message": "Good call, I'll test it first."
+},
+{
+"id": 31,
+"context": [],
+"message": "Can you make it faster?"
+},
+{
+"id": 32,
+"context": [],
+"message": "Is it still doing the thing?"
+},
+{
+"id": 33,
+"context": [],
+"message": "What do you think about switching the reverse proxy to Caddy?"
+},
+{
+"id": 34,
+"context": [],
+"message": "Give me some ideas for a cool Home Assistant dashboard."
+},
+{
+"id": 35,
+"context": [],
+"message": "How does Honcho actually decide what to remember?"
+},
+{
+"id": 36,
+"context": [],
+"message": "Explain how SoulSync talks to slskd, I want to understand the whole chain."
+},
+{
+"id": 37,
+"context": [],
+"message": "What did we decide about the backup schedule last week?"
+},
+{
+"id": 38,
+"context": [],
+"message": "Do you remember what music I'm into?"
+},
+{
+"id": 39,
+"context": [],
+"message": "My sister is visiting next weekend."
+},
+{
+"id": 40,
+"context": [],
+"message": "I moved the NAS to the shelf under the desk."
+},
+{
+"id": 41,
+"context": [],
+"message": "Stop explaining your jokes."
+},
+{
+"id": 42,
+"context": [],
+"message": "That last answer was way too long."
+},
+{
+"id": 43,
+"context": [],
+"message": "That was actually a really good explanation, thanks."
+},
+{
+"id": 44,
+"context": [
+[
+"assistant",
+"The backup failed at 02:14, sir, and has not run since."
+]
+],
+"message": "Brilliant. Just brilliant."
+},
+{
+"id": 45,
+"context": [
+[
+"assistant",
+"The backup completed at 02:14, sir, all 312 GB."
+]
+],
+"message": "Brilliant."
+},
+{
+"id": 46,
+"context": [],
+"message": "Yeah sure, because rebooting it a fourth time will definitely fix it."
+},
+{
+"id": 47,
+"context": [],
+"message": "lol the printer jammed on a single page, peak technology"
+},
+{
+"id": 48,
+"context": [],
+"message": "Gaming for a bit, keep it quiet unless something's on fire."
+},
+{
+"id": 49,
+"context": [],
+"message": "I've been at this config for three hours and I'm about done."
+},
+{
+"id": 50,
+"context": [],
+"message": "I've been at this config for three hours and I think I finally get it."
+},
+{
+"id": 51,
+"context": [],
+"message": "Honestly I just want to vent for a second, the ISP was down all afternoon."
+},
+{
+"id": 52,
+"context": [],
+"message": "The ISP was down all afternoon, anything I can do so it doesn't take Home Assistant offline next time?"
+},
+{
+"id": 53,
+"context": [],
+"message": "Big presentation tomorrow and the laptop won't connect to the projector."
+},
+{
+"id": 54,
+"context": [],
+"message": "Can't sleep. Thought I'd tinker with the homelab."
+},
+{
+"id": 55,
+"context": [],
+"message": "You're getting pretty good at this."
+},
+{
+"id": 56,
+"context": [],
+"message": "Why would you say that?"
+},
+{
+"id": 57,
+"context": [],
+"message": "Bet you can't name three deathcore bands."
+},
+{
+"id": 58,
+"context": [],
+"message": "Quick one: what port does Proxmox use?"
+},
+{
+"id": 59,
+"context": [],
+"message": "ugh"
+},
+{
+"id": 60,
+"context": [],
+"message": "Thanks JARVIS, that's all for tonight."
+}
+]''')
+
+if __name__ == "__main__":
+    main()
