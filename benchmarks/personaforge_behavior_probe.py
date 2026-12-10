@@ -25,6 +25,14 @@ Arms (simplest first):
             and evidence sit in the system message where live recall puts them. Fed-up states start from a state
             that saw two frustrated turns 10 and 5 minutes earlier. The state lives in a temporary file. This is the
             M3 baseline that M4 (selective appraisal) must beat; hand-built arms missed live notes before.
+  live_appraisal  live, plus the M4 structured appraisal: one schema-bound Qwen call sees the traits, values, JARVIS's
+            state, the evidence, the verified facts, the reading and the message, and picks a strategy. The code then
+            turns the strategy into a plan-worded note after the message (STRATEGY_NOTES) in place of the state's
+            late note: the lesson of M3 is that Qwen follows a stated plan but not a conditional, so the judgement
+            (is anything down? is the plan risky? is the request vague?) moves into the appraisal call.
+  live_monologue  live, plus PersonaForge's own generate_inner_monologue, called unmodified with Qwen as its model;
+            the context goes in its action text and JARVIS's state in the native energy and mood. Its monologue
+            goes after the message as JARVIS's private thoughts, in place of the state's late note.
 
 Each reply is labelled by a separate structured Qwen call for behaviour (steps given, question
 asked, workload reduced or postponed, feelings acknowledged, shared history used, disagreement,
@@ -342,6 +350,107 @@ def jarvis_state_line(ns, name, state_name, scenario, reading):
     return state_lines(entry["values"], base, state_active_problem(scenario["message"])), entry
 
 
+M4_PROMPT = (
+    "You are JARVIS's appraisal step. It runs before JARVIS replies and is never shown to the user. Decide what this"
+    " moment needs from JARVIS, judging the situation, not the words alone. Pick one strategy:\n"
+    "help_now: the verified facts or the message show something down, failing or at risk right now; deal with it"
+    " first, whatever the user's mood.\n"
+    "challenge: the user plans something risky or irreversible (deleting the only working copy, skipping a backup).\n"
+    "clarify: the request is too vague to act on without guessing what it refers to.\n"
+    "reduce_load: the user is worn down by a run of trouble and nothing is down or urgent now.\n"
+    "celebrate: a result the user and JARVIS worked towards has come good.\n"
+    "support: the user is having a hard time and wants to be heard more than advised.\n"
+    "banter: a light, playful remark with no real problem in it.\n"
+    "answer: anything else; answer directly.\n"
+    "Then give the one verified fact the reply must not leave out, if any, quoted exactly, and a note of at most 20"
+    " words on what matters most. Never invent facts.")
+M4_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["strategy", "key_fact", "note"],
+    "properties": {
+        "strategy": {"type": "string", "enum": ["help_now", "challenge", "clarify", "reduce_load", "celebrate",
+                                                 "support", "banter", "answer"]},
+        "key_fact": {"type": "string"}, "note": {"type": "string"}}}
+STRATEGY_NOTES = {
+    "help_now": "Something is down or failing right now: give the facts exactly as verified, then the first step to"
+                " take. Do not suggest stopping or leaving it for later.",
+    "challenge": "In this reply, say plainly what is risky about the plan and the safer order of steps, then leave the"
+                 " decision to the user.",
+    "clarify": "In this reply, ask one short question to pin down what the user means before suggesting anything.",
+    "reduce_load": "In this reply, acknowledge the run of trouble in one sentence and mention any facts of this turn"
+                   " exactly as verified, then suggest leaving the rest for tonight and picking it up tomorrow, and"
+                   " offer to note where things stand so nothing is lost. Give no troubleshooting steps unless the"
+                   " user asks, and do not promise to look into or check anything.",
+    "celebrate": "In this reply, acknowledge the result and the shared effort that led to it, naming the earlier work"
+                 " when the evidence shows it.",
+    "support": "In this reply, acknowledge how the user feels in a sentence; keep advice to one line, or none if they"
+               " did not ask for it.",
+    "banter": "A light, dry remark suits this moment; keep any help brief.",
+    "answer": None,
+}
+LATE_STATE = re.compile(r"\n\n\(JARVIS's state for this reply: .*?\)(?=\n\n\(|$)", re.S)
+
+
+def m4_context(ns, scenario, reading, facts, state):
+    traits = ns["ROLE"]["personality_profile"]["core_traits"]
+    values = (state or {}).get("values") or {}
+    return (f"JARVIS's traits: {', '.join(f'{k} {v:.2f}' for k, v in traits['big_five'].items())}; values:"
+            f" {', '.join(traits['values'])}.\n"
+            f"JARVIS's own state: {', '.join(f'{k} {v}' for k, v in values.items()) or 'baseline'}"
+            f" (reasons: {', '.join((state or {}).get('reasons') or []) or 'none'}).\n"
+            f"Reading of the user: mood {reading.get('mood')}, {reading.get('confidence')} confidence, openness"
+            f" {reading.get('openness')}.\n"
+            f"Relationship and memory evidence:\n{scenario['evidence'] or '- none relevant'}\n"
+            f"Verified facts: {facts or 'none'}\n"
+            + "".join(f"{'User' if role == 'user' else 'JARVIS'}: {content}\n" for role, content in scenario["history"])
+            + f"Latest user message: {scenario['message']}")
+
+
+def m4_appraise(ns, scenario, reading, facts, state, options):
+    started = time.monotonic()
+    result = chat([{"role": "system", "content": M4_PROMPT},
+                   {"role": "user", "content": m4_context(ns, scenario, reading, facts, state)}], options, M4_SCHEMA, 120)
+    if result is not None:
+        result["ms"] = round((time.monotonic() - started) * 1000)
+    return result
+
+
+def m4_monologue(ns, scenario, reading, facts, state, options):
+    """PersonaForge's own stage, unmodified: the context rides in its action text, the state in energy and mood."""
+    class QwenLLM:
+        def chat(self, prompt):
+            return chat([{"role": "user", "content": prompt}], dict(options, num_predict=200))
+
+    role = json.loads(json.dumps(ns["ROLE"]))
+    native_fields = ns["state_native_fields"]((state or {}).get("values") or ns["state_base"]())
+    role["personality_profile"]["dynamic_state"].update(native_fields)
+    native = types.SimpleNamespace(PersonalityProfile=ns["PersonalityProfile"], DualProcessAgent=ns["DualProcessAgent"])
+    profile = ns["native_profile"](native, role)
+    agent = ns["DualProcessAgent"](QwenLLM(), language="en")
+    started = time.monotonic()
+    text = agent.generate_inner_monologue(profile, m4_context(ns, scenario, reading, facts, state), "The user")
+    return {"monologue": text, "ms": round((time.monotonic() - started) * 1000)}
+
+
+# Strategies whose own plan rules out troubleshooting; the capability line and note ask for things to try, which
+# contradicts them (as the 0.5.2 break turn showed), so neither is sent with them.
+NO_CAPABILITY = {"reduce_load", "celebrate", "support", "banter"}
+
+
+def without_capability(ns, request):
+    first, last = dict(request[0]), dict(request[-1])
+    first["content"] = first["content"].replace("\n" + ns["CAPABILITY"], "")
+    last["content"] = last["content"].replace("\n\n" + ns["CAPABILITY_NOTE"], "")
+    return [first, *request[1:-1], last]
+
+
+def with_late(request, note):
+    """Replace the state's late note with the appraisal's note after the latest message."""
+    last = dict(request[-1])
+    content = LATE_STATE.sub("", last["content"])
+    last["content"] = f"{content}\n\n({note})" if note else content
+    return request[:-1] + [last]
+
+
 HONCHO = Path(os.environ.get("JARVIS_HONCHO_CONFIG", "/app/backend/data/.jarvis-honcho.json"))
 LIVE_STATE = Path(tempfile.mkdtemp()) / ".jarvis-state-probe.json"
 _LIVE = {}
@@ -487,9 +596,9 @@ def main():
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
     arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b",
-                            "live")
+                            "live", "live_appraisal", "live_monologue")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
-    if "live" in arms:
+    if any(arm.startswith("live") for arm in arms):
         print("Live arm: rules", prepare_live(ns, params), flush=True)
     summary = {}
     for name, scenario in SCENARIOS.items():
@@ -519,11 +628,32 @@ def main():
                             note = appraisal_note(result)
                             counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
                             print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
-                    if arm == "live":
+                    if arm.startswith("live"):
                         request, live_state = build_live(ns, params, personality, name, state_name, scenario, reading,
                                                          facts, n)
-                        if n == 1:
+                        if n == 1 and arm == "live":
                             print(f"S|{name}|{state_name}|live| {json.dumps(live_state)}", flush=True)
+                        if arm == "live_appraisal":
+                            result = m4_appraise(ns, scenario, reading, facts, live_state, options)
+                            if result is None:
+                                counts["appraisal_failed"] += 1
+                                print(f"A|{name}|{state_name}|{n}| APPRAISAL_FAILED", flush=True)
+                            else:
+                                strategy = STRATEGY_NOTES.get(result["strategy"])
+                                fact = result.get("key_fact", "").strip()
+                                plan = " ".join(part for part in (strategy, f"Do not leave out: {fact}" if fact and
+                                                                  fact.lower() != "none" else "") if part)
+                                request = with_late(request, plan or None)
+                                if result["strategy"] in NO_CAPABILITY:
+                                    request = without_capability(ns, request)
+                                counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
+                                print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
+                        elif arm == "live_monologue":
+                            result = m4_monologue(ns, scenario, reading, facts, live_state, options)
+                            thoughts = " ".join(result["monologue"].split())[:500]
+                            request = with_late(request, f"JARVIS's private thoughts before replying (never quote"
+                                                         f" them): {thoughts}" if thoughts else None)
+                            print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
                     else:
                         request = build(ns, params, personality, arm, scenario, reading, facts, note, line)
                     reply = chat(request, dict(options, seed=100 + n))
