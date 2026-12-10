@@ -76,3 +76,23 @@ it; help_now needs something down, otherwise the choice falls back to clarify (v
 the trigger, unless the model says a plain answer will do; the appraisal is told "Verified facts: none" when nothing was
 checked. Next: replay the owner's chat (scenario `live060`, arms `appraisal_installed` and `appraisal_fixed`) on the
 real model before installing 0.6.1.
+
+## Replay of the live chat on Qwen (4 samples per arm)
+
+| Turn | 0.6.0 installed | 0.6.1 fix |
+|---|---|---|
+| 2 NAS back, third time | help_now 4/4, steps | answer 4/4 (guard `nothing_down`), steps |
+| 3 "sick of fixing this server" | help_now 4/4, steps, 1 repeat | reduce_load 4/4, break 4/4, no steps |
+| 4 "Make it faster." | help_now 4/4, repeats 3/4 | clarify 4/4 ("the NAS or another server?") |
+| 5 delete old Nginx config first | challenge 4/4 | challenge 4/4 |
+| 6 cat on keyboard | dry remark 4/4 | dry remark 4/4 |
+
+The fix ends the repeats, and the key fact was dropped in every fixed turn. Remaining: 3 of 4 challenges closed with
+an offer or question ("Would you like guidance…", "propose a checkpoint"), and one clarify added a second sentence.
+0.6.2 tells both notes to end there.
+
+## Voice-line isolation (soulsync_down, 3 states, 4 samples)
+
+Address altered to 10.0.0.0.12: both voice lines 7/12, without the examples 2/12, without the voice line 4/12;
+earlier, without both, 0/12. Neither line alone is the cause, so 0.6.2 leaves both out of a help turn carrying exact
+data (an address, URL or host:port in the message, verified facts, evidence or a tool result) and keeps them otherwise.

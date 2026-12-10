@@ -288,6 +288,24 @@ async def run_appraisal(request, why, reading, state, system, message, messages)
     return summary
 
 
+# Addresses, URLs and host:port pairs in the turn. With the voice lines Qwen altered "10.0.0.12" to "10.0.0.0.12" in
+# 7 of 12 replies, without them in 0 of 12 (dropping only one line still gave 2 or 4 of 12), so the voice lines are
+# left out of a turn that carries exact data: the user's message, verified facts, memory evidence or tool results.
+EXACT_DATA = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\bhttps?://\S+|\b[a-z][\w-]*(?:\.[\w-]+)*:\d{2,5}\b", re.I)
+
+
+def exact_data_turn(messages):
+    """True when the latest user message, the turn's verified facts or evidence, or a later tool result has exact data."""
+    texts = []
+    system = messages[0].get("content") if messages and messages[0].get("role") == "system" else None
+    if isinstance(system, str):
+        texts += [found.group(1) for pattern in (APPRAISAL_FACTS, APPRAISAL_EVIDENCE) if (found := pattern.search(system))]
+    last_user = max((i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "user"), default=None)
+    if last_user is not None:
+        texts += [m.get("content") for m in messages[last_user:] if m.get("role") in ("user", "tool")]
+    return any(isinstance(text, str) and EXACT_DATA.search(text) for text in texts)
+
+
 def add_appraisal_note(message, plan):
     content = message.get("content")
     if not plan or message.get("role") != "user" or not isinstance(content, str) or f"({plan})" in content:
@@ -504,7 +522,10 @@ async def _deliver(body, metadata, model, request, personality, compact):
         else:
             add_state_note(messages[-1], state_late)
     if reasons == ["intent=help"] and not breaking:  # measured on help turns; a break turn has its own plan
-        guidance += "\n" + VOICE + "\n" + VOICE_EXAMPLES
+        if exact_data_turn(messages):
+            reasons.append("voice_off=exact_data")
+        else:
+            guidance += "\n" + VOICE + "\n" + VOICE_EXAMPLES
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 

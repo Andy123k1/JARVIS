@@ -83,7 +83,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.6.1\n"""',
+        'version: 0.6.2\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -911,6 +911,22 @@ def build_060_update():
     return render_update(config, "personaforge_060_update.js.in")
 
 
+def build_062_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.6.2\nimport re",
+        *top_level(integrations / "personaforge_appraisal.py", "STRATEGY_NOTES"),
+        *top_level(integrations / "personaforge_delivery.py", "EXACT_DATA", "exact_data_turn", "_deliver"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.6.1", "def verified_key_fact(", "APPRAISAL_FACTS = ", "APPRAISAL_EVIDENCE = ",
+        "def add_appraisal_note(", "class Filter("]}
+    return render_update(config, "personaforge_062_update.js.in")
+
+
 def build_061_update():
     integrations = ROOT / "integrations"
     patch = "\n\n".join((
@@ -942,6 +958,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-062", action="store_true",
+                        help="write the in-place update from the installed 0.6.1 to 0.6.2 (exact-data voice gate)")
     update.add_argument("--update-to-061", action="store_true",
                         help="write the in-place update from the installed 0.6.0 to 0.6.1 (appraisal facts and guards)")
     update.add_argument("--update-to-060", action="store_true",
@@ -1063,6 +1081,8 @@ def main():
         output = build_049_update()
     elif args.update_to_0410:
         output = build_0410_update()
+    elif args.update_to_062:
+        output = build_062_update()
     elif args.update_to_061:
         output = build_061_update()
     elif args.update_to_060:

@@ -44,8 +44,9 @@ STRATEGY_NOTES = {
     "help_now": "Something is down or failing right now: give the facts exactly as verified, then the first step to"
                 " take. Do not suggest stopping or leaving it for later.",
     "challenge": "In this reply, say plainly what is risky about the plan and the safer order of steps, then leave the"
-                 " decision to the user.",
-    "clarify": "In this reply, ask one short question to pin down what the user means before suggesting anything.",
+                 " decision to the user. End on the safer order: no closing question or offer.",
+    "clarify": "In this reply, ask one short question to pin down what the user means before suggesting anything, and"
+               " say nothing else.",
     "reduce_load": "In this reply, acknowledge the run of trouble in one sentence and mention any facts of this turn"
                    " exactly as verified, then suggest leaving the rest for tonight and picking it up tomorrow, and"
                    " offer to note where things stand so nothing is lost. Give no troubleshooting steps unless the"
