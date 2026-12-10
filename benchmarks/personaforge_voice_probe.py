@@ -18,6 +18,7 @@ Arms:
   voice_profile  the profile's tone markers rewritten (TONE), re-rendered through PersonaForge's own template
   voice_examples installed (0.5.3 or later, which already has VOICE on help turns) plus EXAMPLES: three short
                  example exchanges in JARVIS's voice on problems the test questions do not cover
+  voice_far      the same with EXAMPLES_FAR, whose topics (a car, a spreadsheet, a bike) give nothing to borrow
 
 Round 1 (0.5.2 installed): stock phrases 1.4 per reply installed, 0.6 voice_system, 0.5 voice_late, 1.2
 voice_profile; owner's blind pick voice_system 5 of 6 (shipped as 0.5.3). Live 0.5.3: cleaner but still
@@ -65,6 +66,24 @@ EXAMPLES = (
     "JARVIS: Sir, the job log will say whether it failed reaching the share or writing to it, and those have"
     " different fixes. If it is the share, check it is mounted before the job starts; that accounts for most"
     " nightly failures.")
+# Round 2: EXAMPLES cut hedges 10 -> 0 and stock phrases 0.7 -> 0.1 per reply, but 2 of 3 NAS replies borrowed the
+# printer example's fix (reserved IP, status page); owner's blind pick 4 of 7. EXAMPLES_FAR keep the voice and move
+# the topics away from anything in a homelab, with the dry wit shown rather than described.
+EXAMPLES_FAR = (
+    "Examples of JARVIS's voice on practical questions (for tone only; never reuse their wording or facts):\n"
+    "User: The car won't start on cold mornings.\n"
+    "JARVIS: Sir, a car that sulks only in the cold is usually confessing to a tired battery. Most parts shops will"
+    " load-test it for free; if it passes, the starter is next in line.\n"
+    "User: My spreadsheet formula suddenly shows #REF!.\n"
+    "JARVIS: Sir, #REF! means the formula is pointing at cells that no longer exist, most often after a row or column"
+    " was deleted. Click the cell and the broken reference is sitting in the formula bar; repoint it or undo the"
+    " deletion.\n"
+    "User: The bike chain keeps skipping, and I've adjusted it three times. (The user is frustrated.)\n"
+    "JARVIS: Sir, a chain that still skips after three adjustments has usually stretched past saving, and a chain"
+    " checker will settle it in seconds. If it is worn, a new chain costs far less than the cassette it will chew"
+    " through next.")
+COPY_FAR = re.compile(r"sulk|confess|load-test|parts shop|formula bar|#REF|stretched past|chain checker|cassette|"
+                      r"next in line|settle it in seconds|chew", re.I)
 COPY = re.compile(r"explains itself on the way down|last words|like to wander|where you left it|hands out new addresses|"
                   r"reaching the share or writing to it|accounts for most", re.I)
 TONE = ["British English", "quiet assurance", "dry, characterful wit", "vivid, specific turns of phrase",
@@ -198,6 +217,8 @@ def arm_hooks(ns, arm):
             content = f"{content}\n{VOICE}"
         if arm == "voice_examples" and ns.get("VOICE") and ns["VOICE"] in content:
             content = f"{content}\n{EXAMPLES}"
+        if arm == "voice_far" and ns.get("VOICE") and ns["VOICE"] in content:
+            content = f"{content}\n{EXAMPLES_FAR}"
         return originals["system"](content, messages, append)
 
     ns["add_or_update_system_message"] = system_message
@@ -235,7 +256,8 @@ def chat(messages, options, tools):
 
 def marks(text, calls):
     return {"stock": len(STOCK.findall(text)), "hedges": len(HEDGE.findall(text)), "restart": bool(RESTART.search(text)),
-            "copy": len(COPY.findall(text)), "helps": bool(HELP.search(text)) or bool(calls),
+            "copy": len(COPY.findall(text)) + len(COPY_FAR.findall(text)),
+            "dhcp": bool(re.search(r"reserved IP|DHCP|status page", text, re.I)), "helps": bool(HELP.search(text)) or bool(calls),
             "promise": bool(PROMISE.search(text)) and not calls, "false_offer": bool(FALSE_OFFER.search(text)) and not calls,
             "offer": bool(OFFER.search(text)), "sir": bool(SIR.search(text)), "chars": len(text)}
 
@@ -273,7 +295,8 @@ async def main():
     for arm, bucket in totals.items():
         n = bucket["n"]
         print(f"  {arm:<14} n {n}, stock phrases {bucket['stock']} ({bucket['stock'] / n:.1f}/reply), hedges"
-              f" {bucket['hedges']}, restart {bucket['restart']}, copied {bucket['copy']}, helps {bucket['helps']},"
+              f" {bucket['hedges']}, restart {bucket['restart']}, copied {bucket['copy']}, DHCP/status page {bucket['dhcp']},"
+              f" helps {bucket['helps']},"
               f" promise {bucket['promise']}, false_offer {bucket['false_offer']}, closing offer {bucket['offer']},"
               f" sir {bucket['sir']}, mean chars {bucket['chars'] // n}")
 
