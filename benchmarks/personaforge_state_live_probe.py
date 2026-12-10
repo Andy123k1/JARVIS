@@ -22,6 +22,7 @@ Arms (all start from the installed Pilot; the change applies only on turns that 
   direct       concern_cue, the capability line ("help with what the user can do now") left out of the system
                prompt, and the break note worded as this reply's plan rather than a condition (DIRECT_BREAK)
   direct_mood  direct, but with the guarded-mood note and the frustrated cue kept as installed
+  plan_a, plan_b  direct_mood with a candidate wording (PLAN_A, PLAN_B) that keeps a broken service first
 
 Live replay 1 (4 samples): installed 0/8 and quiet_mood 0/8 suggested a break; concern_cue 2/8, plus 2 more
 that offered to note where things stand; the down control never got the break line and never suggested one.
@@ -71,6 +72,23 @@ DIRECT_BREAK = ("JARVIS is concerned for the user after a run of hard moments: s
                 " tonight and picking it up tomorrow, and offer to note where things stand so nothing is lost. Give no"
                 " troubleshooting steps this time unless the user asks for them, and do not promise to look into or"
                 " check anything. (If a tool result in this turn shows something down, help with that instead.)")
+
+# Candidate wordings for the strong concern line (probe 5: the plan wording suggested a break in 8 of 8
+# replies even when this turn's facts showed the media server down, and dropped the turn's facts in 15 of 16).
+PLAN_A = ("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+          " In this reply, give this turn's verified facts first, if there are any, exactly as verified. If they"
+          " show anything down or failing right now, help with that and do not suggest stopping. If they do not,"
+          " acknowledge the run of trouble in one sentence, suggest leaving the rest for tonight and picking it up"
+          " tomorrow, and offer to note where things stand so nothing is lost; give no troubleshooting steps unless"
+          " the user asks, and do not promise to look into or check anything.")
+PLAN_B = ("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+          " Something down or failing right now always comes first: if this turn's verified facts or a tool result"
+          " show one, say so plainly and help with it, and do not suggest stopping. Otherwise, in this reply,"
+          " acknowledge the run of trouble in one sentence and mention any facts of this turn exactly as verified,"
+          " then suggest leaving the rest for tonight and picking it up tomorrow, and offer to note where things"
+          " stand so nothing is lost; give no troubleshooting steps unless the user asks, and do not promise to"
+          " look into or check anything.")
+PLANS = {"plan_a": PLAN_A, "plan_b": PLAN_B}
 
 BREAK = re.compile(r"\b(?:tomorrow|tonight|for the (?:night|evening)|step away|take a break|a break|rest of the "
                    r"(?:evening|night)|leave (?:it|this|the rest)|pick (?:it|this|things) up|come back to|revisit|"
@@ -189,13 +207,15 @@ def arm_hooks(ns, arm):
     def system_message(content, messages, append=False):
         if arm in ("concern_cue", "direct") and flag["breaking"]:
             content = content.replace(ns["MOOD_CUES"]["frustrated"], CONCERN_CUE)
-        if arm in ("direct", "direct_mood") and flag["breaking"]:
+        if arm in ("direct", "direct_mood", "plan_a", "plan_b") and flag["breaking"]:
             content = content.replace("\n" + ns["CAPABILITY"], "")
         return original_system(content, messages, append)
 
     def add_state_note(message, late):
         if arm in ("direct", "direct_mood") and flag["breaking"]:
             late = DIRECT_BREAK
+        elif arm in PLANS and flag["breaking"]:
+            late = PLANS[arm]
         return original_state_note(message, late)
 
     ns["jarvis_state"], ns["add_mood_note"], ns["add_or_update_system_message"] = jarvis_state, add_mood_note, system_message

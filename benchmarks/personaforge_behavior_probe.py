@@ -18,6 +18,7 @@ Arms (simplest first):
   state_late  state plus the same line repeated after the latest message
   hybrid    dials plus the state split as the Pilot will use it: curiosity and brevity in the guidance,
             concern and satisfaction after the latest message (state_lines)
+  plan_a, plan_b  hybrid with a candidate wording (PLAN_A, PLAN_B) in place of the break line
 
 Each reply is labelled by a separate structured Qwen call for behaviour (steps given, question
 asked, workload reduced or postponed, feelings acknowledged, shared history used, disagreement,
@@ -294,6 +295,24 @@ def appraisal_note(result):
             f" {result['note'][:200]}")
 
 
+# Candidate wordings for the strong concern line (probe 5: the plan wording suggested a break in 8 of 8
+# replies even when this turn's facts showed the media server down, and dropped the turn's facts in 15 of 16).
+PLAN_A = ("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+          " In this reply, give this turn's verified facts first, if there are any, exactly as verified. If they"
+          " show anything down or failing right now, help with that and do not suggest stopping. If they do not,"
+          " acknowledge the run of trouble in one sentence, suggest leaving the rest for tonight and picking it up"
+          " tomorrow, and offer to note where things stand so nothing is lost; give no troubleshooting steps unless"
+          " the user asks, and do not promise to look into or check anything.")
+PLAN_B = ("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+          " Something down or failing right now always comes first: if this turn's verified facts or a tool result"
+          " show one, say so plainly and help with it, and do not suggest stopping. Otherwise, in this reply,"
+          " acknowledge the run of trouble in one sentence and mention any facts of this turn exactly as verified,"
+          " then suggest leaving the rest for tonight and picking it up tomorrow, and offer to note where things"
+          " stand so nothing is lost; give no troubleshooting steps unless the user asks, and do not promise to"
+          " look into or check anything.")
+PLANS = {"plan_a": PLAN_A, "plan_b": PLAN_B}
+
+
 # Intent labels the live classifier gives these messages, for the state's appraisal.
 STATE_INTENTS = {"fed_up": "help", "soulsync_down": "help", "risky_plan": "inform", "it_works": "inform",
                  "spilled_coffee": "casual", "make_it_faster": "help"}
@@ -327,18 +346,20 @@ def build(ns, params, personality, arm, scenario, reading, facts, note, lines=No
     else:
         early, late = lines or (None, None)
         line = " ".join(part for part in (early, late) if part) or None
-        if arm == "hybrid":
-            line, late = early, late
+        if arm in ("hybrid", "plan_a", "plan_b"):
+            line = early
+            if arm in PLANS and late and "picking it up tomorrow" in late:
+                late = PLANS[arm]
         elif arm != "state_late":
             late = None
         else:
             late = line
         guidance = [ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"], ns["ORDINARY_CLOSING"]]
-        if arm in ("dials", "appraisal", "state", "state_late", "hybrid"):
+        if arm in ("dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b"):
             cue, _ = ns["expression_for"](reading, None, None)
             if cue:
                 guidance.append(f"{cue} {ns['ADDRESS']}")
-        if arm in ("state", "state_late", "hybrid") and line:
+        if arm in ("state", "state_late", "hybrid", "plan_a", "plan_b") and line:
             guidance.append(line)
         if arm == "appraisal" and note:
             guidance.append(note)
@@ -372,7 +393,7 @@ def main():
     print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options, "samples": SAMPLES}))
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
-    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid")
+    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     summary = {}
     for name, scenario in SCENARIOS.items():
@@ -383,7 +404,7 @@ def main():
                 continue
             facts = scenario.get("state_facts", {}).get(state_name, scenario["facts"])
             line = None
-            if any(arm.startswith("state") or arm == "hybrid" for arm in arms):
+            if any(arm.startswith("state") or arm in ("hybrid", "plan_a", "plan_b") for arm in arms):
                 line, entry = jarvis_state_line(ns, name, state_name, scenario, reading)
                 print(f"S|{name}|{state_name}| {json.dumps({'values': entry['values'], 'reasons': entry['history'][-1]['reasons'], 'guidance': line[0], 'late': line[1]})}",
                       flush=True)

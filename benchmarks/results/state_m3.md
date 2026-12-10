@@ -54,3 +54,12 @@ In fed_up's frustrated and outage states the state has seen two frustrated turns
 - direct_mood (plan wording, no capability line, mood note and cue as installed): the same, 12/12.
 - So the wording decides it; the mood note can stay. Turn 4 repeated turn 3's suggestion, so 0.5.2 suggests the
   break once per chat (again only after three hours, or when the same message is regenerated).
+
+## Probe 5 (8 samples, hybrid with the 0.5.2 plan wording): failed the outage check
+- Recurring frustration, nothing down: break 8/8, but the turn's fact (the failed backup) was left out 8/8.
+- Outage only in this turn's facts (server down, failed disk): suggested stopping 8/8. The bracketed exception
+  ("if this turn's verified facts or a tool result show something down, help with that instead") is ignored.
+- 0.5.2 is not to be installed as built. No Pilot tool reports service state yet, so live outages now reach the
+  Pilot only through the user's messages, which the code catches; the wording must still be safe before
+  status tools arrive. Two candidates (PLAN_A facts first then branch, PLAN_B broken service first) go to
+  both probes next.
