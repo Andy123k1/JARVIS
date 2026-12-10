@@ -52,7 +52,11 @@ def describe(key, turn):
     if d:
         reading = d.get("mood")
         lines.append(f"  perception: mood {reading} ({d.get('mood_confidence')}), openness {d.get('openness')},"
-                     f" feedback {d.get('feedback')}" + (f" ({d['mood_ms']} ms)" if d.get("mood_ms") is not None else "")
+                     f" feedback {d.get('feedback')}"
+                     + (f", intensity {d.get('intensity')}, wants {d.get('need')}, sarcastic {d.get('sarcastic')}"
+                        if d.get("intensity") else "")
+                     + (f", reader {d['reader']} ({d.get('reader_examples')} examples)" if d.get("reader") else "")
+                     + (f" ({d['mood_ms']} ms)" if d.get("mood_ms") is not None else "")
                      + (f"  mood error: {d['mood_error']}" if d.get("mood_error") else ""))
         expression = d.get("expression") or {}
         if expression:
