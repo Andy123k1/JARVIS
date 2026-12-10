@@ -54,3 +54,9 @@ Every M4 behaviour criterion is met on these scenarios. Still to measure: the tr
 Addresses on the live path without appraisal: no voice lines 0/12 altered; voice lines plus "copy addresses
 exactly" 9/12 (worse than without the sentence, 7/12 in round 1). The voice lines cause it and the sentence does
 not fix it; round 4 separates the 0.5.3 voice line from the 0.5.5 examples.
+
+## Triggers (offline, owner's 100 labelled perception messages, labels private)
+
+Fired on 13 of 100: frustrated, stressed or low readings of medium or high intensity (9), corrections (2), a vague
+request (1), plus none of the casual, inform or urgent turns. The set leans emotional, so everyday chats should fire
+less often; the live rate comes from the why-report.

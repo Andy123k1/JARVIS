@@ -37,6 +37,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_feedback",
     "integrations.personaforge_perception",
     "integrations.personaforge_state",
+    "integrations.personaforge_appraisal",
 }
 
 
@@ -74,6 +75,7 @@ def build_bundle(checkout):
         ("JARVIS mood and expression", integrations / "personaforge_expression.py", ""),
         ("JARVIS standing rules", integrations / "personaforge_preferences.py", ""),
         ("JARVIS own state", integrations / "personaforge_state.py", ""),
+        ("JARVIS selective appraisal", integrations / "personaforge_appraisal.py", ""),
         ("JARVIS rule proposals", integrations / "personaforge_feedback.py", ""),
         ("JARVIS turn-specific delivery", integrations / "personaforge_delivery.py", ""),
         ("JARVIS memory gate", integrations / "personaforge_ingest.py", ""),
@@ -81,7 +83,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.5.5\n"""',
+        'version: 0.6.0\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -868,6 +870,47 @@ def build_055_update():
     return render_update(config, "personaforge_055_update.js.in")
 
 
+PATCH_060_WRAPPER = """
+_PilotBefore060 = Filter
+
+
+class Filter(_PilotBefore060):
+    class Valves(_PilotBefore060.Valves):
+        # M4: one extra call on selected turns (about 13% of the labelled messages) to plan the reply; off keeps M3.
+        selective_appraisal: bool = True
+        appraisal_timeout: float = 2.5
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.valves = self.Valves()
+
+    async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
+        try:
+            set_appraisal(self.valves.selective_appraisal, self.valves.appraisal_timeout)
+        except Exception:  # A bad setting leaves the appraisal as it was.
+            pass
+        return await super().inlet(body, __user__, __metadata__, __model__, __request__)
+"""
+
+
+def build_060_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.6.0\nimport asyncio\nimport json\nimport re\nimport time",
+        module_source(integrations / "personaforge_appraisal.py"),
+        *top_level(integrations / "personaforge_delivery.py", "_APPRAISAL", "APPRAISAL_EVIDENCE", "set_appraisal",
+                   "_appraise", "run_appraisal", "add_appraisal_note", "_deliver", "_log_delivery"),
+        PATCH_060_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.5.5", "VOICE_EXAMPLES = ", "def state_active_problem(", "def jarvis_state(",
+        "async def _deliver(", "def _log_delivery(", "get_ollama_url", "ROLE = ", "class Filter("]}
+    return render_update(config, "personaforge_060_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -883,6 +926,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-060", action="store_true",
+                        help="write the in-place update from the installed 0.5.5 to 0.6.0 (M4 selective appraisal)")
     update.add_argument("--update-to-055", action="store_true",
                         help="write the in-place update from the installed 0.5.4 to 0.5.5 (voice examples on help turns)")
     update.add_argument("--update-to-054", action="store_true",
@@ -1000,6 +1045,8 @@ def main():
         output = build_049_update()
     elif args.update_to_0410:
         output = build_0410_update()
+    elif args.update_to_060:
+        output = build_060_update()
     elif args.update_to_055:
         output = build_055_update()
     elif args.update_to_054:

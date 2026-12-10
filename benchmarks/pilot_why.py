@@ -8,7 +8,8 @@ address bar (the log stores only a short hash of it):
 For each turn it shows the delivery path and intent, the mood reading, the expression cue,
 what memory supplied, standing rules, any rule proposal, timings, and from the outlet the
 tools used and how the reply ended, and from 0.5.0 JARVIS's own state (concern, curiosity,
-satisfaction, engagement), why it moved and whether it was shown. Turns logged before Pilot 0.4.7 lack the memory and
+satisfaction, engagement), why it moved and whether it was shown; from 0.6.0 whether the selective appraisal ran,
+why, and the strategy it chose. Turns logged before Pilot 0.4.7 lack the memory and
 outcome lines. Read a fault from the top down: perception (intent, mood), memory, expression
 and rules, then whether Qwen followed them (reply flags) and tools.
 """
@@ -75,6 +76,14 @@ def describe(key, turn):
                          + f"; because {', '.join(state.get('reasons') or []) or 'nothing new (fading to baseline)'}"
                          + (f"; shown in {' and '.join(shown)}" if shown else "; near baseline, not shown")
                          + ("; something is broken now (no break suggested)" if state.get("active_problem") else ""))
+        appraisal = d.get("appraisal")
+        if appraisal and appraisal.get("error"):
+            lines.append(f"  appraisal: triggered by {appraisal.get('trigger')} but failed ({appraisal['error']});"
+                         f" M3 path used ({appraisal.get('ms')} ms)")
+        elif appraisal:
+            lines.append(f"  appraisal: triggered by {appraisal.get('trigger')}; chose {appraisal.get('chosen')}"
+                         + (f", guarded to {appraisal.get('strategy')} ({appraisal.get('guard')})" if appraisal.get("guard")
+                            else "") + f" ({appraisal.get('ms')} ms)")
         memory = d.get("memory")
         if memory is None:
             lines.append(f"  memory: not recorded (honcho evidence {'yes' if d.get('honcho_evidence') else 'no'})")

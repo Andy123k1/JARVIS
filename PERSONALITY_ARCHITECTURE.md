@@ -145,7 +145,7 @@ Each milestone ships as one or more Pilot updates with an in-place updater, back
 | M1 Baseline and observability | 0.4.7 | Live behaviour baseline, decision log, "why" report, log retention | Run the probe; approve log retention | 1 |
 | M2 Perception v2 | 0.4.8–0.4.11 (shipped) | Annotation kit, perception comparison, new reading fields | Label about 60 messages; approve a CPU test container | 2 |
 | M3 JARVIS state and regulation | 0.5.x | Bounded internal state, graded inertia and decay, restart persistence | Approve trait baselines | 2 |
-| M4 Selective appraisal | 0.7.x | Structured PersonaForge appraisal on selected turns | Live test | 2 |
+| M4 Selective appraisal | 0.6.x | Structured PersonaForge appraisal on selected turns | Live test | 2 |
 | M5 Relationship layer and pattern proposals | 0.8.x | Directional Honcho read, relationship settings, proposals from recurring feedback | Review settings and sources | 2 |
 | M6 Tendencies, judgement and in-chat initiative | 0.9.x | Expression versus tendency dials, strategy and tool-strategy guidance, bounded initiative | Live test | 2 |
 | M7 Motivation and environment interface | 0.10.x | Event contract, deduplication, priority, interruption policy and motivations, tested on fixtures | Review the interruption policy | 2 |
@@ -289,7 +289,7 @@ Exit criteria:
 - the disagreement and clarifying cases are unchanged;
 - no added model calls.
 
-#### M4 — Selective appraisal (Pilot 0.7.x)
+#### M4 — Selective appraisal (Pilot 0.6.x)
 
 - `integrations/personaforge_appraisal.py` calls PersonaForge's own `generate_inner_monologue` unmodified, with Qwen as its model. Its note reaches the reply before generation; upstream's second rewrite call is skipped. A structured adaptation of the same stage is measured beside it, and the native call is kept unless it scores worse. Either version takes:
   - the traits, defence mechanism and values;
@@ -310,6 +310,8 @@ Exit criteria (behaviour probe against M3):
 - median added time at most 1 s when triggered.
 
 If the appraisal adds nothing over M3, it stays off.
+
+Outcome so far ([results](benchmarks/results/appraisal_m4.md)): the native `generate_inner_monologue` was measured unmodified and dropped (1.9–3.8 s, worse on every decision). The structured appraisal picks a strategy that code turns into a plan-worded note after the latest message, with code guards over its choice (a fact or recent message showing something down forces help now; banter needs a playful reading). It met every behaviour criterion on the live path, with a median of about 0.7 s added, and its triggers fired on 13 of the 100 labelled messages. Its time limit is 2.5 s (not 1.5 s): fact-heavy turns took up to 1.6 s. Shipped as Pilot 0.6.0 with a `selective_appraisal` switch.
 
 #### M5 — Relationship layer and pattern proposals (Pilot 0.8.x)
 

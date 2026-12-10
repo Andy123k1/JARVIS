@@ -10,7 +10,8 @@ from open_webui.utils.misc import add_or_update_system_message
 
 from integrations.honcho_memory import Filter as HonchoMemory
 from integrations.personaforge_bridge import _MEMORY_NOTE, format_evidence, memory_summary, reset_earlier_ideas, select_evidence
-from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality, log_outcome
+from integrations.personaforge_delivery import (
+    _pilot_intent, apply_pilot_delivery, compact_personality, log_outcome, set_appraisal)
 from integrations.personaforge_expression import FEEDBACK_RULES, recent_context
 from integrations.personaforge_perception import set_reader
 from integrations.personaforge_ingest import schedule_ingest
@@ -47,6 +48,9 @@ class Filter:
         perception_max_examples: int = 100
         # Seconds the reader may take (1-8); the first message after the model unloads needs about 3-4 s.
         perception_timeout: float = 4.0
+        # M4: one extra call on selected turns (about 13% of the labelled messages) to plan the reply; off keeps M3.
+        selective_appraisal: bool = True
+        appraisal_timeout: float = 2.5
 
     def __init__(self, *, personality=None, compact=None):
         self.valves = self.Valves()
@@ -61,6 +65,10 @@ class Filter:
             set_reader(self.valves.perception_examples, self.valves.perception_max_examples, recent_context,
                        FEEDBACK_RULES, self.valves.perception_timeout)
         except Exception:  # A bad setting leaves the earlier mood call in place.
+            pass
+        try:
+            set_appraisal(self.valves.selective_appraisal, self.valves.appraisal_timeout)
+        except Exception:  # A bad setting leaves the appraisal as it was.
             pass
         await load_pilot_rules(__user__, __metadata__, __model__)
         body = await self._with_memory(body, __user__, __metadata__, __model__)

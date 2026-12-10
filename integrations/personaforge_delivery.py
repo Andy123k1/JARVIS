@@ -26,6 +26,9 @@ from integrations.personaforge_expression import (
     ADDRESS, GUARDED_CASUAL, GUARDED_CLOSING, GUARDED_MOODS, _pilot_mood, expression_for, reading_for_intent,
     recent_context,
 )
+from integrations.personaforge_appraisal import (
+    APPRAISAL_NO_CAPABILITY, APPRAISAL_PROMPT, APPRAISAL_SCHEMA, appraisal_context, appraisal_note, appraisal_trigger,
+    guard_strategy)
 from integrations.personaforge_runtime import PROFILE
 from integrations.personaforge_state import state_active_problem, state_baselines, state_lines, state_turn
 
@@ -226,6 +229,67 @@ def jarvis_state(metadata, reading, intent, text, regenerating, messages=()):
         return None, None, {"error": f"{type(error).__name__}: {str(error)[:120]}"}
 
 
+# M4: the selective appraisal (integrations/personaforge_appraisal.py). Owner switch and time limit come from the
+# Pilot's valves; a timeout or failure leaves the M3 path in place.
+_APPRAISAL = {"enabled": True, "timeout": 2.5}
+APPRAISAL_EVIDENCE = re.compile(r"<honcho_evidence>(.*?)</honcho_evidence>", re.S)
+
+
+def set_appraisal(enabled, timeout):
+    """From the Pilot's valves: the owner's switch, and the time limit clamped to 1-5 s (invalid means 2.5)."""
+    _APPRAISAL["enabled"] = bool(enabled)
+    try:
+        _APPRAISAL["timeout"] = min(5.0, max(1.0, float(timeout)))
+    except (TypeError, ValueError):
+        _APPRAISAL["timeout"] = 2.5
+
+
+async def _appraise(request, text):
+    url, index = await get_ollama_url(request, "qwen3:14b")
+    configs = await Config.get("ollama.api_configs", {})
+    config = resolve_api_config(configs, index, url)
+    response = await send_request(
+        f"{url}/api/chat", key=get_api_key(index, url, configs), api_config=config, request=request,
+        payload=json.dumps({
+            "model": strip_provider_model_prefix("qwen3:14b", config.get("prefix_id")),
+            "think": False, "stream": False, "format": APPRAISAL_SCHEMA,
+            "messages": [{"role": "system", "content": APPRAISAL_PROMPT}, {"role": "user", "content": text}],
+            "options": {"num_ctx": 12228, "temperature": 0, "num_predict": 160, "seed": 17},
+        }),
+    )
+    return json.loads(response["message"]["content"])
+
+
+async def run_appraisal(request, why, reading, state, system, message, messages):
+    """Appraise this turn; returns a log summary with the guarded strategy and its note, or an error."""
+    started = time.monotonic()
+    summary = {"trigger": why}
+    try:
+        role = globals().get("ROLE") or json.loads(PROFILE.read_text(encoding="utf-8"))
+        found = APPRAISAL_EVIDENCE.search(system or "")
+        history = [m for m in messages[:-1] if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        earlier = [m.get("content") for m in history if m.get("role") == "user"]
+        text = appraisal_context(role, (state or {}).get("values"), (state or {}).get("reasons"), reading,
+                                 found.group(1).strip() if found else None, message, history)
+        async with asyncio.timeout(_APPRAISAL.get("timeout") or 2.5):
+            result = await _appraise(request, text)
+        strategy, guard = guard_strategy(result, reading, message, earlier)
+        summary.update(chosen=result.get("strategy"), strategy=strategy, guard=guard,
+                       plan=appraisal_note(strategy, result.get("key_fact")))
+    except Exception as error:  # Any failure keeps the M3 path.
+        summary["error"] = f"{type(error).__name__}: {str(error)[:160]}"
+    summary["ms"] = round((time.monotonic() - started) * 1000)
+    return summary
+
+
+def add_appraisal_note(message, plan):
+    content = message.get("content")
+    if not plan or message.get("role") != "user" or not isinstance(content, str) or f"({plan})" in content:
+        return False
+    message["content"] = f"{content}\n\n({plan})"
+    return True
+
+
 def add_state_note(message, late):
     content = message.get("content")
     if not late or message.get("role") != "user" or not isinstance(content, str) or STATE_NOTE_PREFIX in content:
@@ -334,7 +398,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
 
     reasons = _ineligible(body, metadata, model, request, personality, saved.base_model_id)
     messages = body.get("messages") or []
-    mood_cue = expression = rule_cue = state_guidance = state_late = None
+    mood_cue = expression = rule_cue = state_guidance = state_late = appraisal = None
     if not reasons:
         first, last = messages[0], messages[-1]
         # The mood call runs beside the intent call; its own diagnostics come back with the reading.
@@ -370,6 +434,16 @@ async def _deliver(body, metadata, model, request, personality, compact):
         # A bare answer to a rule question says nothing new about the user, so the state only decays on it.
         state_guidance, state_late, note["state"] = jarvis_state(
             metadata, None if answered else reading, intent, last["content"], regenerating, messages)
+        if _APPRAISAL.get("enabled") and not answered and not offered:
+            fired, why = appraisal_trigger(
+                reading, intent, last["content"], (note.get("state") or {}).get("reasons"),
+                [m.get("content") for m in messages[:-1] if isinstance(m, dict) and m.get("role") == "user"])
+            if fired:
+                if intent in ("casual", "inform"):  # only a risky plan fires here; it gets the ordinary path
+                    note["intent_override"] = note.get("intent_override") or intent
+                    intent = "help"
+                appraisal = note["appraisal"] = await run_appraisal(
+                    request, why, reading, note.get("state"), first.get("content"), last["content"], messages)
         remember_intent(metadata.get("user_message_id"), intent)
         if intent in COMPACT_DELIVERY:
             cue = COMPACT_DELIVERY[intent]
@@ -394,6 +468,12 @@ async def _deliver(body, metadata, model, request, personality, compact):
     # The strong concern line suggests a break and rules out promised checks itself. The capability line and note
     # ask for things to try, which contradicts it, so neither is sent with it (replay 2: 12/12 breaks this way).
     breaking = bool(state_late) and "picking it up tomorrow" in state_late
+    # M4: when the appraisal ran, its plan replaces the state's late note, and its strategy decides whether the
+    # capability line and note (things to try) fit; a failed appraisal leaves the M3 path as it was.
+    plan = (appraisal or {}).get("plan")
+    planned = (appraisal or {}).get("strategy")
+    if planned:
+        breaking = planned in APPRAISAL_NO_CAPABILITY
     guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}" + ("" if breaking else f"\n{CAPABILITY}")
     if mood_cue:
         guidance += f"\n{mood_cue} {ADDRESS}"
@@ -413,7 +493,10 @@ async def _deliver(body, metadata, model, request, personality, compact):
         guidance += "\n" + rule_cue
         add_feedback_note(messages[-1], rule_cue)
     if messages and not rule_cue:
-        add_state_note(messages[-1], state_late)
+        if planned:
+            add_appraisal_note(messages[-1], plan)
+        else:
+            add_state_note(messages[-1], state_late)
     if reasons == ["intent=help"] and not breaking:  # measured on help turns; a break turn has its own plan
         guidance += "\n" + VOICE + "\n" + VOICE_EXAMPLES
     body["messages"] = add_or_update_system_message(guidance, messages)
@@ -474,7 +557,7 @@ def _log_delivery(body, metadata, path, reasons, started):
         "feedback": (note.get("reading") or {}).get("feedback"), "proposal": note.get("proposal"),
         "rule_note": bool(messages) and FEEDBACK_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "capability_note": bool(messages) and CAPABILITY_NOTE in str(messages[-1].get("content") or ""),
-        "state": note.get("state"),
+        "state": note.get("state"), "appraisal": note.get("appraisal"),
         "state_note": bool(messages) and STATE_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "last_role": messages[-1].get("role") if messages and isinstance(messages[-1], dict) else None,
         "message_count": len(messages),
