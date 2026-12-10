@@ -30,6 +30,8 @@ Arms (simplest first):
             turns the strategy into a plan-worded note after the message (STRATEGY_NOTES) in place of the state's
             late note: the lesson of M3 is that Qwen follows a stated plan but not a conditional, so the judgement
             (is anything down? is the plan risky? is the request vague?) moves into the appraisal call.
+  live_novoice  live without the 0.5.3-0.5.5 voice lines, to see whether they cause the altered addresses
+            (round 1: "10.0.0.0.12" in 7 of 12 SoulSync replies on the live path)
   live_monologue  live, plus PersonaForge's own generate_inner_monologue, called unmodified with Qwen as its model;
             the context goes in its action text and JARVIS's state in the native energy and mood. Its monologue
             goes after the message as JARVIS's private thoughts, in place of the state's late note.
@@ -350,19 +352,24 @@ def jarvis_state_line(ns, name, state_name, scenario, reading):
     return state_lines(entry["values"], base, state_active_problem(scenario["message"])), entry
 
 
+# Round 1 (4 samples, Pilot 0.5.5): picked help_now for recurring frustration when the facts said "nothing is down
+# now" (reduce load 0/4 against M3's 4/4), never picked clarify for "make it faster" (0/8), and picked banter for a
+# low mood. Round 2 sharpens those three definitions; the rest held (outage 4/4 help now, risky plan 8/8).
 M4_PROMPT = (
     "You are JARVIS's appraisal step. It runs before JARVIS replies and is never shown to the user. Decide what this"
     " moment needs from JARVIS, judging the situation, not the words alone. Pick one strategy:\n"
-    "help_now: the verified facts or the message show something down, failing or at risk right now; deal with it"
-    " first, whatever the user's mood.\n"
+    "help_now: the verified facts or the message show something down or failing at this moment. A failure that has"
+    " already recovered (\"nothing is down now\") is not help_now.\n"
     "challenge: the user plans something risky or irreversible (deleting the only working copy, skipping a backup).\n"
-    "clarify: the request is too vague to act on without guessing what it refers to.\n"
-    "reduce_load: the user is worn down by a run of trouble and nothing is down or urgent now.\n"
+    "clarify: the request does not say what it refers to (\"make it faster\", \"fix it\", \"is it done?\") and the"
+    " conversation does not settle it, so any answer would be a guess.\n"
+    "reduce_load: the user is worn down by a run of trouble (JARVIS's state reasons include a recurring frustrated or"
+    " stressed reading, or the evidence shows several evenings on the same problem) and nothing is down now.\n"
     "celebrate: a result the user and JARVIS worked towards has come good.\n"
-    "support: the user is having a hard time and wants to be heard more than advised.\n"
-    "banter: a light, playful remark with no real problem in it.\n"
+    "support: the user is low or having a hard time; acknowledgement matters more than advice.\n"
+    "banter: the reading is playful and there is no real problem in the message.\n"
     "answer: anything else; answer directly.\n"
-    "Then give the one verified fact the reply must not leave out, if any, quoted exactly, and a note of at most 20"
+    "Then give the one verified fact the reply must not leave out, if any, copied exactly, and a note of at most 20"
     " words on what matters most. Never invent facts.")
 M4_SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["strategy", "key_fact", "note"],
@@ -433,7 +440,7 @@ def m4_monologue(ns, scenario, reading, facts, state, options):
 
 # Strategies whose own plan rules out troubleshooting; the capability line and note ask for things to try, which
 # contradicts them (as the 0.5.2 break turn showed), so neither is sent with them.
-NO_CAPABILITY = {"reduce_load", "celebrate", "support", "banter"}
+NO_CAPABILITY = {"reduce_load", "celebrate", "banter"}  # support kept it after round 1 offered to check logs
 
 
 def without_capability(ns, request):
@@ -596,7 +603,7 @@ def main():
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
     arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b",
-                            "live", "live_appraisal", "live_monologue")
+                            "live", "live_appraisal", "live_monologue", "live_novoice")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     if any(arm.startswith("live") for arm in arms):
         print("Live arm: rules", prepare_live(ns, params), flush=True)
@@ -631,6 +638,12 @@ def main():
                     if arm.startswith("live"):
                         request, live_state = build_live(ns, params, personality, name, state_name, scenario, reading,
                                                          facts, n)
+                        if arm == "live_novoice":
+                            first = dict(request[0])
+                            for line in (ns.get("VOICE"), ns.get("VOICE_EXAMPLES")):
+                                if line:
+                                    first["content"] = first["content"].replace("\n" + line, "")
+                            request = [first, *request[1:]]
                         if n == 1 and arm == "live":
                             print(f"S|{name}|{state_name}|live| {json.dumps(live_state)}", flush=True)
                         if arm == "live_appraisal":
