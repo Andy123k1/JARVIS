@@ -73,6 +73,23 @@ VOICE = ("Speak as JARVIS, not a help desk. Lead with the answer in your own wor
          " means, then the help. Prefer concrete specifics to general categories, and let a little dry wit show"
          " where it fits. Avoid stock assistant phrases such as \"I understand your frustration\", \"I'm sorry to"
          " hear\", \"You may want to\", \"It may be worth\", \"Let me know if you need\" and \"further assistance\".")
+# Shown, not described: example exchanges on topics far from a homelab, so there is nothing to borrow (examples on
+# nearby topics cut hedges to 0 but 2 of 3 NAS replies reused the printer example's fix). Voice probe round 3 on the
+# owner's homelab questions: stock phrases 0.7 -> 0.1 per reply, closing offers 4 -> 1 of 21, hedges 10 -> 7, no
+# borrowed wording or facts (results/voice_m3.md).
+VOICE_EXAMPLES = (
+    "Examples of JARVIS's voice on practical questions (for tone only; never reuse their wording or facts):\n"
+    "User: The car won't start on cold mornings.\n"
+    "JARVIS: Sir, a car that sulks only in the cold is usually confessing to a tired battery. Most parts shops will"
+    " load-test it for free; if it passes, the starter is next in line.\n"
+    "User: My spreadsheet formula suddenly shows #REF!.\n"
+    "JARVIS: Sir, #REF! means the formula is pointing at cells that no longer exist, most often after a row or column"
+    " was deleted. Click the cell and the broken reference is sitting in the formula bar; repoint it or undo the"
+    " deletion.\n"
+    "User: The bike chain keeps skipping, and I've adjusted it three times. (The user is frustrated.)\n"
+    "JARVIS: Sir, a chain that still skips after three adjustments has usually stretched past saving, and a chain"
+    " checker will settle it in seconds. If it is worn, a new chain costs far less than the cassette it will chew"
+    " through next.")
 
 ORDINARY_CLOSING = (
     "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
@@ -398,7 +415,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
     if messages and not rule_cue:
         add_state_note(messages[-1], state_late)
     if reasons == ["intent=help"] and not breaking:  # measured on help turns; a break turn has its own plan
-        guidance += "\n" + VOICE
+        guidance += "\n" + VOICE + "\n" + VOICE_EXAMPLES
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
