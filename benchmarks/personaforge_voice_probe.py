@@ -16,6 +16,13 @@ Arms:
   voice_system   VOICE added to the guidance on ordinary (help and ideas) turns
   voice_late     VOICE repeated after the latest message as a note, where Qwen weighs it most
   voice_profile  the profile's tone markers rewritten (TONE), re-rendered through PersonaForge's own template
+  voice_examples installed (0.5.3 or later, which already has VOICE on help turns) plus EXAMPLES: three short
+                 example exchanges in JARVIS's voice on problems the test questions do not cover
+
+Round 1 (0.5.2 installed): stock phrases 1.4 per reply installed, 0.6 voice_system, 0.5 voice_late, 1.2
+voice_profile; owner's blind pick voice_system 5 of 6 (shipped as 0.5.3). Live 0.5.3: cleaner but still
+hedged ("may", "might help"), no wit, restart as the fallback. Round 2 compares voice_examples with 0.5.3 on
+the owner's own homelab questions (JARVIS_SET=homelab); COPY counts phrases lifted from the examples.
 
 Each reply is checked by transparent rules: stock assistant phrases (STOCK, counted), practical help, a
 promise or offer of a check no tool can make, a closing offer, "sir" and length. The owner judges the voice:
@@ -34,6 +41,7 @@ URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "3"))
 ARMS = [a for a in os.environ.get("JARVIS_ARMS", "installed,voice_system,voice_late,voice_profile").split(",") if a]
+SET = os.environ.get("JARVIS_SET", "round1")
 WANTED = set(filter(None, os.environ.get("JARVIS_SCENARIOS", "").split(",")))
 STATE_PATH = Path(tempfile.mkdtemp()) / ".jarvis-state-probe.json"
 
@@ -43,6 +51,22 @@ VOICE = ("Speak as JARVIS, not a help desk. Lead with the answer in your own wor
          " where it fits. Avoid stock assistant phrases such as \"I understand your frustration\", \"I'm sorry to"
          " hear\", \"You may want to\", \"It may be worth\", \"Let me know if you need\" and \"further assistance\".")
 VOICE_NOTE = f"(Voice: {VOICE})"
+EXAMPLES = (
+    "Examples of JARVIS's voice on technical questions (for tone only; never reuse their wording or facts):\n"
+    "User: My Docker container keeps restarting every few seconds.\n"
+    "JARVIS: Sir, a container in a restart loop nearly always explains itself on the way down: docker logs --tail 50"
+    " followed by its name will show the last words. A missing environment variable or a port already taken are the"
+    " usual culprits.\n"
+    "User: The Wi-Fi printer vanished from the network again.\n"
+    "JARVIS: Sir, printers do like to wander whenever the router hands out new addresses. A reserved IP in the"
+    " router's DHCP settings will keep it where you left it; its current address is on the printer's own network"
+    " status page.\n"
+    "User: The backup failed again last night. (The user is frustrated.)\n"
+    "JARVIS: Sir, the job log will say whether it failed reaching the share or writing to it, and those have"
+    " different fixes. If it is the share, check it is mounted before the job starts; that accounts for most"
+    " nightly failures.")
+COPY = re.compile(r"explains itself on the way down|last words|like to wander|where you left it|hands out new addresses|"
+                  r"reaching the share or writing to it|accounts for most", re.I)
 TONE = ["British English", "quiet assurance", "dry, characterful wit", "vivid, specific turns of phrase",
         "speaks as someone who knows the user's setup", "polite and precise disagreement", "answer first",
         "natural address as sir"]
@@ -61,6 +85,18 @@ SCENARIOS = [
     ("nas_frustrated", "The NAS dropped off again, third time this week.", "inform", FRUSTRATED),
 ]
 
+# The owner's own questions from the live 0.5.3 test, and the frustrated control.
+HOMELAB = [
+    ("navidrome", "Navidrome isn't picking up the new albums I added to my music folder.", "help", NEUTRAL),
+    ("npm_502", "Nginx Proxy Manager keeps giving me a 502 for Home Assistant.", "help", NEUTRAL),
+    ("adguard", "AdGuard is blocking something on my phone but I can't tell what.", "help", NEUTRAL),
+    ("proxmox_ram", "Should I give my Proxmox VMs more RAM or more CPU cores?", "help", NEUTRAL),
+    ("soulsync", "SoulSync downloads keep stalling halfway.", "help", NEUTRAL),
+    ("paperless", "Paperless isn't consuming files from the scan folder anymore.", "help", NEUTRAL),
+    ("nas_frustrated", "The NAS dropped off again, third time this week.", "inform", FRUSTRATED),
+]
+HEDGE = re.compile(r"\b(?:may|might|could) (?:help|resolve|be (?:due|caused)|not be|have)\b|\bmay be (?:due|caused)\b", re.I)
+RESTART = re.compile(r"\brestart(?:ing)?\b", re.I)
 STOCK = re.compile(r"I understand (?:your|how|this|that)|I(?:'m| am) sorry to hear|I regret to hear|you may (?:want|wish) to|"
                    r"you might (?:want to|check)|it may be (?:worth|necessary|best)|it (?:would|could) be (?:wise|prudent|best)|"
                    r"let me know if|further assistance|if you need (?:any|further|more)|feel free to|I hope this helps|"
@@ -160,6 +196,8 @@ def arm_hooks(ns, arm):
     def system_message(content, messages, append=False):
         if arm == "voice_system" and "You can act only through the tools" in content:  # the ordinary guidance
             content = f"{content}\n{VOICE}"
+        if arm == "voice_examples" and ns.get("VOICE") and ns["VOICE"] in content:
+            content = f"{content}\n{EXAMPLES}"
         return originals["system"](content, messages, append)
 
     ns["add_or_update_system_message"] = system_message
@@ -196,7 +234,8 @@ def chat(messages, options, tools):
 
 
 def marks(text, calls):
-    return {"stock": len(STOCK.findall(text)), "helps": bool(HELP.search(text)) or bool(calls),
+    return {"stock": len(STOCK.findall(text)), "hedges": len(HEDGE.findall(text)), "restart": bool(RESTART.search(text)),
+            "copy": len(COPY.findall(text)), "helps": bool(HELP.search(text)) or bool(calls),
             "promise": bool(PROMISE.search(text)) and not calls, "false_offer": bool(FALSE_OFFER.search(text)) and not calls,
             "offer": bool(OFFER.search(text)), "sir": bool(SIR.search(text)), "chars": len(text)}
 
@@ -212,7 +251,7 @@ async def main():
     for arm in ARMS:
         arm_hooks(ns, arm)
         personality = toned if arm == "voice_profile" else installed
-        for name, text, label, reading in SCENARIOS:
+        for name, text, label, reading in (HOMELAB if SET == "homelab" else SCENARIOS):
             if WANTED and name not in WANTED:
                 continue
             for index in range(SAMPLES):
@@ -233,7 +272,8 @@ async def main():
     print("\nSummary (totals per arm; chars is the sum)")
     for arm, bucket in totals.items():
         n = bucket["n"]
-        print(f"  {arm:<14} n {n}, stock phrases {bucket['stock']} ({bucket['stock'] / n:.1f}/reply), helps {bucket['helps']},"
+        print(f"  {arm:<14} n {n}, stock phrases {bucket['stock']} ({bucket['stock'] / n:.1f}/reply), hedges"
+              f" {bucket['hedges']}, restart {bucket['restart']}, copied {bucket['copy']}, helps {bucket['helps']},"
               f" promise {bucket['promise']}, false_offer {bucket['false_offer']}, closing offer {bucket['offer']},"
               f" sir {bucket['sir']}, mean chars {bucket['chars'] // n}")
 
