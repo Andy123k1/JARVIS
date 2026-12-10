@@ -46,3 +46,11 @@ In fed_up's frustrated and outage states the state has seen two frustrated turns
   break line, never suggested one, helped every turn. The earlier hand-built probes left out the
   guarded-mood note, the rules note and the capability line, which pull towards troubleshooting.
 - Turn 4 replies often repeat turn 3 nearly word for word (a repetition issue to keep in view).
+
+## Live replay 2 (6 samples, resolved conversation, turns 3-4 carry the break line)
+- concern_cue: 0/12 break, troubleshooting steps 10/12, one false offer ("I can help you check the NAS logs").
+- direct (plan wording, no capability line, no mood note or frustrated cue): break 12/12, offer to note where
+  things stand 12/12, no steps, no promises, no closing offers.
+- direct_mood (plan wording, no capability line, mood note and cue as installed): the same, 12/12.
+- So the wording decides it; the mood note can stay. Turn 4 repeated turn 3's suggestion, so 0.5.2 suggests the
+  break once per chat (again only after three hours, or when the same message is regenerated).

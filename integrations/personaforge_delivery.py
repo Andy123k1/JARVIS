@@ -147,6 +147,8 @@ def add_late_note(message, intent, mood_cue=None, cue=None):
 STATE_NOTE_PREFIX = "(JARVIS's state for this reply: "
 _STATE_BASE = {}
 _LAST_OUTCOME = {}  # chat -> the previous reply's tool summary, read once by the next turn's state
+_BREAK_OFFERED = {}  # chat -> when the break was suggested, and for which user message
+BREAK_REPEAT_AFTER = 3 * 3600  # once suggested, not again in the same chat for this long
 
 
 def state_base():
@@ -180,9 +182,20 @@ def jarvis_state(metadata, reading, intent, text, regenerating, messages=()):
         earlier = [message.get("content") for message in list(messages)[:-1]
                    if isinstance(message, dict) and message.get("role") == "user"]
         active = state_active_problem(text, earlier)
-        guidance, late = state_lines(values, base, active)
+        chat_id, asked = metadata.get("chat_id"), metadata.get("user_message_id")
+        offered = _BREAK_OFFERED.get(chat_id) if isinstance(chat_id, str) else None
+        # The user carried on after the suggestion: say it once, not every turn (replay 2 repeated it on turn 4).
+        # A regenerated reply to the same message may suggest it again.
+        repeat = bool(offered) and time.time() - offered["at"] < BREAK_REPEAT_AFTER and (
+            asked is None or offered["message"] != asked)
+        guidance, late = state_lines(values, base, active, repeat)
+        if late and "picking it up tomorrow" in late and isinstance(chat_id, str):
+            _BREAK_OFFERED.pop(chat_id, None)
+            _BREAK_OFFERED[chat_id] = {"at": time.time(), "message": asked}
+            while len(_BREAK_OFFERED) > 256:
+                del _BREAK_OFFERED[next(iter(_BREAK_OFFERED))]
         return guidance, late, {"values": values, "reasons": reasons, "active_problem": active,
-                                "guidance": bool(guidance), "late": bool(late)}
+                                "break_already_offered": repeat, "guidance": bool(guidance), "late": bool(late)}
     except Exception as error:  # The state is an addition; any failure leaves the reply as it was.
         return None, None, {"error": f"{type(error).__name__}: {str(error)[:120]}"}
 
@@ -351,7 +364,10 @@ async def _deliver(body, metadata, model, request, personality, compact):
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
-    guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}\n{CAPABILITY}"
+    # The strong concern line suggests a break and rules out promised checks itself. The capability line and note
+    # ask for things to try, which contradicts it, so neither is sent with it (replay 2: 12/12 breaks this way).
+    breaking = bool(state_late) and "picking it up tomorrow" in state_late
+    guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}" + ("" if breaking else f"\n{CAPABILITY}")
     if mood_cue:
         guidance += f"\n{mood_cue} {ADDRESS}"
         if (expression or {}).get("mood") in GUARDED_MOODS:
@@ -364,9 +380,6 @@ async def _deliver(body, metadata, model, request, personality, compact):
             add_rules_note(messages[-1])
     if state_guidance:
         guidance += "\n" + state_guidance
-    # The strong concern line suggests a break and rules out promised checks itself; the capability note asks for
-    # things to try, which would contradict it, so the two are not sent together.
-    breaking = bool(state_late) and "picking it up tomorrow" in state_late
     if messages and reasons == ["intent=help"] and not breaking:  # Measured on help turns; ideas lost variety.
         add_capability_note(messages[-1])
     if rule_cue and messages:

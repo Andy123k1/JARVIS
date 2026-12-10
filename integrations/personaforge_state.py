@@ -162,7 +162,7 @@ def state_advance(entry, base, reading, intent=None, message="", outcome=None, n
     return {"values": new, "turns": turns, "at": now, "history": history[-STATE_HISTORY:]}
 
 
-def state_lines(values, base, active_problem=False):
+def state_lines(values, base, active_problem=False, break_offered=False):
     """The state's effect on this reply as (guidance, late): either may be None when the state is near baseline.
 
     Measured (M3 state probe 2, Qwen3 14B, 4 samples): the concern and satisfaction lines only change behaviour
@@ -170,7 +170,8 @@ def state_lines(values, base, active_problem=False):
     shared success named 4/4 late versus 3/4), while "Keep this reply brief." placed late produced an announced
     check ("I will check the current system status") that it never did in the guidance. So concern and
     satisfaction go late, curiosity and brevity stay in the guidance. `active_problem` (state_active_problem on the
-    user's message) swaps the break suggestion for help now.
+    user's message) swaps the break suggestion for help now; `break_offered` (already suggested in this chat and
+    the user carried on) gives the plain concern line instead, so JARVIS does not repeat it every turn.
     """
     guidance, late = [], []
     concern = values["concern"] - base["concern"]
@@ -178,17 +179,19 @@ def state_lines(values, base, active_problem=False):
         late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
                     " Something is broken right now: help with it now, one step at a time, and do not suggest stopping"
                     " for the night.")
-    elif concern >= STATE_STRONG_AT:
-        # Measured: "offer to take something off their plate" read as an invitation to promise checks and never
-        # suggested a break. Naming the break fixed that; "state the facts first. Then, if nothing is down..." also
-        # made 3 of 4 replies suggest a break while the server was down, so the down case now comes first and the
-        # break is offered only when nothing is. Probe 4: 6/8 break, 0/8 stops during an outage, but 2/8 invented
-        # "the backup has since completed", hence "exactly as verified".
+    elif concern >= STATE_STRONG_AT and not break_offered:
+        # Measured: "offer to take something off their plate" read as an invitation to promise checks; a conditional
+        # break line ("if nothing is down ... only when nothing is down, suggest ...") worked in hand-built probes but
+        # never live, where the guarded-mood note, the standing rules and the capability line all pull towards
+        # troubleshooting (replay: 0/8). Worded as this reply's plan it gave 12/12 with every live note in place.
+        # The code has already ruled out a broken service in the user's recent messages; the bracket covers one
+        # that only this turn's facts or a tool result reveal.
         late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
-                    " Give this turn's verified facts first, exactly as verified and adding nothing to them. If those facts show anything down, failing or broken right now,"
-                    " help with that now and do not suggest stopping. Only when nothing is down or urgent, suggest"
-                    " leaving the rest for tonight and picking it up tomorrow, and offer to note where things stand;"
-                    " do not promise to look into or check anything.")
+                    " In this reply, acknowledge the run of trouble in one sentence, then suggest leaving the rest for"
+                    " tonight and picking it up tomorrow, and offer to note where things stand so nothing is lost. Give"
+                    " no troubleshooting steps this time unless the user asks for them, and do not promise to look into"
+                    " or check anything. (If this turn's verified facts or a tool result show something down, help with"
+                    " that instead.)")
     elif concern >= STATE_SHOW_AT:
         late.append("JARVIS is concerned for the user: stay composed and leave out humour.")
     if values["satisfaction"] - base["satisfaction"] >= STATE_SHOW_AT:
