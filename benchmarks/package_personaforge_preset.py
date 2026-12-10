@@ -81,7 +81,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.5.3\n"""',
+        'version: 0.5.4\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -837,6 +837,22 @@ def build_053_update():
     return render_update(config, "personaforge_053_update.js.in")
 
 
+def build_054_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.5.4\nimport time",
+        *top_level(integrations / "personaforge_expression.py", "CARRY_WEIGHT", "CARRY_FLOOR", "expression_for"),
+        *top_level(integrations / "personaforge_delivery.py", "_deliver"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.5.3", "VOICE = ", "def state_decay(", "STATE_CORRECTION = ", "def expression_for(",
+        "_CHAT_STATE = ", "_DAY_STATE = ", "async def _deliver(", "class Filter("]}
+    return render_update(config, "personaforge_054_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -852,6 +868,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-054", action="store_true",
+                        help="write the in-place update from the installed 0.5.3 to 0.5.4 (mood carry fades; I'm fine ends it)")
     update.add_argument("--update-to-053", action="store_true",
                         help="write the in-place update from the installed 0.5.2 to 0.5.3 (JARVIS's voice on help turns)")
     update.add_argument("--update-to-052", action="store_true",
@@ -965,6 +983,8 @@ def main():
         output = build_049_update()
     elif args.update_to_0410:
         output = build_0410_update()
+    elif args.update_to_054:
+        output = build_054_update()
     elif args.update_to_053:
         output = build_053_update()
     elif args.update_to_052:

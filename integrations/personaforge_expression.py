@@ -13,6 +13,7 @@ from open_webui.models.config import Config
 from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_config, send_request, strip_provider_model_prefix
 
 from integrations.personaforge_perception import _READER, NEEDS, INTENSITIES, reader_schema
+from integrations.personaforge_state import STATE_CORRECTION, state_decay
 
 
 MOODS = ("neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low")
@@ -75,7 +76,12 @@ WIT_MOODS = frozenset({"playful", "upbeat"})
 GUARDED_MOODS = frozenset({"curt", "frustrated", "stressed", "low"})
 CHAT_TTL = 6 * 3600
 DAY_TTL = 4 * 3600
-CARRY_TTL = 30 * 60
+CARRY_TTL = 30 * 60  # kept for older callers; the carry now fades (CARRY_WEIGHT, CARRY_FLOOR)
+# M3: the chat's last clear tone fades with the same helper and half-life (30 minutes) as JARVIS's own state, from a
+# weight set by how strongly it showed, and carries while it is above the floor: a moderate reading carries for
+# 30 minutes, as the hard limit did, and a strong one for about 50. "I'm fine" and the like end it at once.
+CARRY_WEIGHT = {"medium": 0.5, "high": 0.8}
+CARRY_FLOOR = 0.25
 _CHAT_STATE = {}
 _DAY_STATE = {}
 
@@ -189,19 +195,32 @@ def reading_for_intent(reading, intent):
         return dict(reading, mood="neutral")
     return reading
 
-def expression_for(reading, chat_id, user_id, regenerating=False):
+def expression_for(reading, chat_id, user_id, regenerating=False, message=None):
     """Turn a reading into one bounded cue. Returns (cue or None, summary for the log).
 
     How strongly the mood shows (the reader's intensity, or the earlier call's confidence) sets the cue's strength.
-    The chat keeps its last clear tone. A neutral, mild message or a failed reading inherits that tone softly for
-    up to 30 minutes; a mild reading of a different mood replaces it instead of being overridden.
+    The chat keeps its last clear tone, fading as JARVIS's state does. A neutral, mild message or a failed reading
+    inherits that tone softly while it lasts; a mild reading of a different mood replaces it instead of being
+    overridden. When the user says they are fine (`message`), the carried tone and the day's low mood end.
     """
     _prune(_CHAT_STATE, CHAT_TTL)
     _prune(_DAY_STATE, DAY_TTL)
     now = time.monotonic()
     chat = (_CHAT_STATE.get(chat_id) if chat_id else None) or {}
     summary = {"mood": None, "strength": None, "check_in": False, "carried": None}
-    clear = chat.get("clear") if chat.get("clear") and now - chat["clear"]["at"] < CARRY_TTL else None
+    corrected = bool(STATE_CORRECTION.search(message)) if isinstance(message, str) else False
+    clear = chat.get("clear")
+    if clear and (corrected or state_decay(clear.get("weight", CARRY_WEIGHT["medium"]), 0.0, now - clear["at"])
+                  < CARRY_FLOOR):
+        clear = None
+    if corrected:
+        summary["corrected"] = True
+        if user_id:
+            _DAY_STATE.pop(user_id, None)
+        if chat_id and chat.get("clear") and not regenerating:
+            chat = dict(chat, clear=None)  # ended now, even if this turn's reading failed
+            _CHAT_STATE.pop(chat_id, None)
+            _CHAT_STATE[chat_id] = dict(chat, at=now)
     if reading is None:
         if not clear:
             return None, summary
@@ -231,12 +250,12 @@ def expression_for(reading, chat_id, user_id, regenerating=False):
         asked = summary["check_in"] = True
     if chat_id and not regenerating and reading is not None:
         if level_of(reading) in ("medium", "high"):
-            clear = {"mood": reading["mood"], "at": now}
+            clear = {"mood": reading["mood"], "at": now, "weight": CARRY_WEIGHT[level_of(reading)]}
         elif reading["mood"] != "neutral":
             clear = None  # A different signal, even a weak one, ends the earlier tone.
         _CHAT_STATE.pop(chat_id, None)
         _CHAT_STATE[chat_id] = {"clear": clear, "checked_in": asked, "at": now}  # Most recent last, for pruning.
-    if user_id and reading and reading["mood"] == "low" and level_of(reading) in ("medium", "high"):
+    if user_id and reading and reading["mood"] == "low" and level_of(reading) in ("medium", "high") and not corrected:
         _DAY_STATE[user_id] = {"at": now}
     summary.update(mood=mood if parts else "neutral", strength=strength if parts else None)
     return (" ".join(parts) or None), summary

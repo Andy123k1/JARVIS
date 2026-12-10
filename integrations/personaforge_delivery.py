@@ -347,6 +347,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
             remember_display(metadata.get("message_id"), metadata.get("chat_id"))
         mood_cue, expression = expression_for(
             reading_for_intent(reading, intent), metadata.get("chat_id"), metadata.get("user_id"), regenerating,
+            last["content"],
         ) if intent != "urgent" and not answered else (None, None)
         note["expression"] = expression
         # A bare answer to a rule question says nothing new about the user, so the state only decays on it.
