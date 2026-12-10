@@ -15,6 +15,12 @@ benchmarks/perception_set.json (embedded below at the commit that ships this fil
 
 The owner's labels are not used here and never leave his private sheet: the readings are scored
 locally with benchmarks/perception_score.py. Settings: JARVIS_ARMS, JARVIS_MODEL, JARVIS_OLLAMA_URL.
+
+  candidate3 candidate2's wording plus the owner's own labels on the odd-numbered (tuning) items as
+             worked examples. Those labels are private, so they are never in this file: they come
+             from a private prefix that defines EXAMPLES = {"<odd id>": [mood, intensity, want,
+             sarcastic]}, piped in ahead of this script. Even-numbered items are refused as examples,
+             so the held-out half stays out of the prompt. The arm runs only when EXAMPLES is given.
 """
 import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time, types
 from urllib.request import ProxyHandler, Request, build_opener
@@ -68,6 +74,30 @@ CANDIDATE2_PROMPT = (
     " confidence: high only when the user names the feeling or it is unmistakable; otherwise low."
     " openness: how open the user is to chat and humour (closed, neutral or open).")
 NEEDS = ("answer", "advice", "action", "support", "space", "banter", "heard")
+
+
+OWNER_WANT = {"a straight answer": "answer", "advice or steps": "advice", "JARVIS to do something": "action",
+              "support": "support", "to be left alone": "space", "banter": "banter", "just to be heard": "heard"}
+
+
+def framed_item(ns, item):
+    messages = [{"role": role, "content": text} for role, text in item["context"]]
+    messages.append({"role": "user", "content": item["message"]})
+    return ns["recent_context"](messages) or item["message"]
+
+
+def examples_block(ns, examples):
+    """The owner's tuning-half labels as worked examples; refuses any held-out (even) item."""
+    by_id = {str(item["id"]): item for item in ITEMS}
+    lines = []
+    for key in sorted(examples, key=int):
+        if int(key) % 2 == 0:
+            raise SystemExit(f"example {key} is a held-out item; only odd-numbered items may be examples")
+        mood, intensity, want, sarcastic = examples[key]
+        reading = {"mood": mood, "intensity": intensity, "need": OWNER_WANT[want], "sarcastic": sarcastic == "yes"}
+        lines.append("Message:\n" + framed_item(ns, by_id[key]) + "\nReading: " + json.dumps(reading))
+    return (" Worked examples, labelled by this user himself; match his judgement on similar messages, but read"
+            " each new message on its own merits:\n\n" + "\n\n".join(lines) + "\n\n")
 
 
 class StubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
@@ -129,10 +159,12 @@ def main():
     print("Perception", json.dumps({"patch": version, "model": MODEL, "items": len(ITEMS)}), flush=True)
     candidate = CANDIDATE_PROMPT + ns["FEEDBACK_RULES"]
     candidate2 = CANDIDATE2_PROMPT + ns["FEEDBACK_RULES"]
+    examples = globals().get("EXAMPLES")
+    candidate3 = CANDIDATE2_PROMPT + examples_block(ns, examples) + ns["FEEDBACK_RULES"] if examples else None
+    if examples:
+        print("Examples", json.dumps({"count": len(examples)}), flush=True)
     for item in ITEMS:
-        messages = [{"role": role, "content": text} for role, text in item["context"]]
-        messages.append({"role": "user", "content": item["message"]})
-        framed = ns["recent_context"](messages) or item["message"]
+        framed = framed_item(ns, item)
         if not wanted or "installed" in wanted:
             mood, mood_ms = ask(ns["MOOD_PROMPT"], framed, ns["MOOD_SCHEMA"], 128)
             intent, intent_ms = ask(ns["INTENT_PROMPT"], item["message"], ns["INTENT_SCHEMA"], 32)
@@ -145,6 +177,10 @@ def main():
         if not wanted or "candidate2" in wanted:
             reading, ms = ask(candidate2, framed, candidate_schema(ns), 160)
             print("P " + json.dumps({"id": item["id"], "arm": "candidate2", "mood": reading, "ms": {"mood": ms}}),
+                  flush=True)
+        if candidate3 and (not wanted or "candidate3" in wanted):
+            reading, ms = ask(candidate3, framed, candidate_schema(ns), 160)
+            print("P " + json.dumps({"id": item["id"], "arm": "candidate3", "mood": reading, "ms": {"mood": ms}}),
                   flush=True)
 
 
