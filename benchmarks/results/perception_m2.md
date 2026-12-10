@@ -73,3 +73,28 @@ usable. Held-out mood ties the installed call, at 73%. "Want" swung from over-us
 answer" (half of all readings), mostly where the owner wanted banter on good news or a statement. Deriving want from
 the installed intent call scores no better (47% / 50%). Neither run meets the exit criteria. The gap between the tuning
 and held-out halves suggests that rewording the prompt against this set is reaching its limit.
+
+## Third run: candidate3, the owner's own examples (73d584e, 2026-12-09)
+
+Candidate3 uses candidate2's wording plus the owner's labels on the 30 tuning items as worked examples. The examples
+are piped in from a private file and are never committed; held-out items are refused. Tuning-half scores are 100%
+because the examples contain those answers, so only the held-out half counts.
+
+| held-out half | installed | candidate | candidate2 | candidate3 |
+|---|---|---|---|---|
+| mood | 73% | 67% | 73% | **77%** |
+| want (seven options) | not measured | 60% | 47% | **77%** |
+| want grouped (task / light / feelings / back off) | not measured | 70% | 70% | **90%** |
+| feelings reply where the owner wanted something else | not measured | 8 | 2 | **1** |
+| intensity exact | not measured | 53% | 77% | **80%** |
+| sarcasm hits / false alarms | not measured | 3 of 4 / 0 | 3 of 4 / 0 | 3 of 4 / 0 |
+| confident mistakes | 2 | 10 | 0 | **0** |
+| latency per call | ~0.33 s | ~0.8 s | ~0.8 s | ~0.85 s (first call 3.2 s, cold) |
+
+The owner's examples help most with "want", which rose from 47% to 77%, because that is the most personal judgement.
+The remaining mood misses are mostly the items where both earlier readers also disagreed with the owner: sarcasm about
+a mishap (owner: playful), plain statements (owner: upbeat or neutral) and one plain correction (owner: frustrated).
+One bad miss remains: "Thanks JARVIS, that's all for tonight." was read as wanting support.
+
+Next: grow the examples. For live use all 60 labels can serve as examples, but measuring that needs fresh held-out
+messages.
