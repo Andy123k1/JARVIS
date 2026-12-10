@@ -230,16 +230,17 @@ def examples_block(frame, examples):
             " each new message on its own merits:\n\n" + "\n\n".join(lines) + "\n\n")
 
 
-def set_reader(text, limit, frame, feedback_rules, timeout=2.5):
+def set_reader(text, limit, frame, feedback_rules, timeout=None):
     """Build the reader prompt from the setting once per change. No valid examples leaves the earlier mood call.
 
     The timeout (seconds, kept within 1-8) bounds each reading; warm readings take about 1.3-1.7 s, and the first
     message after the model has been unloaded needs longer.
     """
-    try:
-        _READER["timeout"] = min(8.0, max(1.0, float(timeout)))
-    except (TypeError, ValueError):
-        _READER["timeout"] = 2.5
+    if timeout is not None:  # None leaves the current limit, so an older caller cannot reset it.
+        try:
+            _READER["timeout"] = min(8.0, max(1.0, float(timeout)))
+        except (TypeError, ValueError):
+            _READER["timeout"] = 2.5
     key = (text, limit)
     if _READER["key"] == key:
         return _READER

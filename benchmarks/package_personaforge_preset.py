@@ -79,7 +79,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.4.9\n"""',
+        'version: 0.4.10\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -711,6 +711,48 @@ def build_049_update():
     return render_update(config, "personaforge_049_update.js.in")
 
 
+PATCH_0410_WRAPPER = """
+_PilotBefore0410 = Filter
+
+
+class Filter(_PilotBefore0410):
+    class Valves(_PilotBefore0410.Valves):
+        # Seconds the reader may take (1-8); the first message after the model unloads needs about 3-4 s.
+        perception_timeout: float = 4.0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.valves = self.Valves()
+
+    async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
+        try:
+            set_reader(self.valves.perception_examples, self.valves.perception_max_examples, recent_context,
+                       FEEDBACK_RULES, self.valves.perception_timeout)
+        except Exception:  # A bad setting leaves the earlier mood call in place.
+            pass
+        return await super().inlet(body, __user__, __metadata__, __model__, __request__)
+"""
+
+
+def build_0410_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.4.10\nimport asyncio\nimport json\nimport time",
+        module_source(integrations / "personaforge_perception.py"),
+        *top_level(integrations / "personaforge_expression.py", "_reader_mood"),
+        *top_level(integrations / "personaforge_delivery.py", "CAPABILITY", "CAPABILITY_NOTE", "add_capability_note",
+                   "_deliver", "_log_delivery"),
+        PATCH_0410_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.4.9", "async def _deliver(", "def _log_delivery(", "def set_reader(", "_READER = ",
+        "async def _reader_mood(", "perception_examples", "class Filter("]}
+    return render_update(config, "personaforge_0410_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -726,6 +768,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-0410", action="store_true",
+                        help="Upgrade an installed 0.4.9 Pilot to 0.4.10: capability limit on the help path, reader timeout setting")
     update.add_argument("--update-to-049", action="store_true",
                         help="Upgrade an installed 0.4.8 Pilot to 0.4.9: reader-detected requests take the help path")
     update.add_argument("--update-to-048", action="store_true",
@@ -825,6 +869,8 @@ def main():
         output = build_048_update()
     elif args.update_to_049:
         output = build_049_update()
+    elif args.update_to_0410:
+        output = build_0410_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

@@ -50,6 +50,17 @@ TOOL_APPROVAL = (
     "yes. Read-only lookups need no confirmation. Never say an action happened unless a tool result confirms it."
 )
 # Measured on the live model: ideas replies ended with an offer 5/5 without this rule, 2/5 with it.
+# Measured with benchmarks/personaforge_promise_probe.py on 27 fictional help turns per arm with the owner's rules and
+# the Pilot's tools: the instruction in the system prompt plus the short note after the latest message removed empty
+# promises (cap_system alone still had one) and the project-key questions asked about the NAS, Home Assistant and disk
+# space, gave practical help in 21 of 27 replies against 14 as installed, said plainly what JARVIS cannot check, and
+# kept every checkpoint tool call.
+CAPABILITY = ("You can act only through the tools listed for this turn. You cannot reach the user's servers, devices"
+              " or services, so never say you will check, investigate, monitor, fix or report back on them later."
+              " Help with what the user can do now, and say plainly when something needs checking on their side.")
+CAPABILITY_NOTE = ("(Capability: you can only use this turn's tools; do not promise to check, investigate or report"
+                   " back on anything they cannot reach.)")
+
 ORDINARY_CLOSING = (
     "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
     "must decide something before you can continue, such as approving a checkpoint update."
@@ -105,6 +116,15 @@ def add_mood_note(message, text):
     if message.get("role") != "user" or not isinstance(content, str) or LATE_NOTE_PREFIX in content:
         return False
     message["content"] = f"{content}\n\n{LATE_NOTE_PREFIX}{text})"
+    return True
+
+
+def add_capability_note(message):
+    """Repeat the capability limit after the latest user message on ordinary turns."""
+    content = message.get("content")
+    if message.get("role") != "user" or not isinstance(content, str) or CAPABILITY_NOTE in content:
+        return False
+    message["content"] = f"{content}\n\n{CAPABILITY_NOTE}"
     return True
 
 
@@ -269,7 +289,7 @@ async def _deliver(body, metadata, model, request, personality, compact):
             return body, f"compact_{intent}", []
         reasons = [f"intent={intent}"]
 
-    guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}"
+    guidance = f"{PROJECT_CHECKPOINTS}\n{TOOL_APPROVAL}\n{ORDINARY_CLOSING}\n{CAPABILITY}"
     if mood_cue:
         guidance += f"\n{mood_cue} {ADDRESS}"
         if (expression or {}).get("mood") in GUARDED_MOODS:
@@ -280,6 +300,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
         guidance += "\n" + rules
         if messages:
             add_rules_note(messages[-1])
+    if messages and reasons == ["intent=help"]:  # Measured on help turns; a late note on ideas reduced variety.
+        add_capability_note(messages[-1])
     if rule_cue and messages:
         guidance += "\n" + rule_cue
         add_feedback_note(messages[-1], rule_cue)
@@ -339,6 +361,7 @@ def _log_delivery(body, metadata, path, reasons, started):
         "rules_note": bool(messages) and RULES_NOTE_PREFIX in str(messages[-1].get("content") or ""),
         "feedback": (note.get("reading") or {}).get("feedback"), "proposal": note.get("proposal"),
         "rule_note": bool(messages) and FEEDBACK_NOTE_PREFIX in str(messages[-1].get("content") or ""),
+        "capability_note": bool(messages) and CAPABILITY_NOTE in str(messages[-1].get("content") or ""),
         "last_role": messages[-1].get("role") if messages and isinstance(messages[-1], dict) else None,
         "message_count": len(messages),
         "system_messages": sum(
