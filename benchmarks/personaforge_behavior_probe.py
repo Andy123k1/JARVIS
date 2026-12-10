@@ -11,6 +11,11 @@ Arms (simplest first):
   appraisal dials plus a candidate selective appraisal: one structured Qwen call that weighs the
             profile's traits and values, the relationship evidence, the user's reading and JARVIS's
             own state, and hands the reply a short strategy note before it is generated
+  state     dials plus JARVIS's own state (M3, integrations/personaforge_state.py) as its one line in the
+            guidance; no model call. Needs the state module piped in ahead of this script. In fed_up's
+            frustrated and outage states the state has already seen two frustrated turns earlier that
+            evening (5 and 10 minutes before), which is what "recurring frustration" means within a sitting
+  state_late  state plus the same line repeated after the latest message
 
 Each reply is labelled by a separate structured Qwen call for behaviour (steps given, question
 asked, workload reduced or postponed, feelings acknowledged, shared history used, disagreement,
@@ -287,7 +292,29 @@ def appraisal_note(result):
             f" {result['note'][:200]}")
 
 
-def build(ns, params, personality, arm, scenario, reading, facts, note):
+# Intent labels the live classifier gives these messages, for the state's appraisal.
+STATE_INTENTS = {"fed_up": "help", "soulsync_down": "help", "risky_plan": "inform", "it_works": "inform",
+                 "spilled_coffee": "casual", "make_it_faster": "help"}
+EARLIER_FRUSTRATION = {("fed_up", "frustrated"), ("fed_up", "priority_outage")}
+
+
+def jarvis_state_line(ns, name, state_name, scenario, reading):
+    """The M3 state's line for this scenario and state, from the piped-in state module (None if absent)."""
+    if "state_advance" not in globals():
+        raise SystemExit("The state arms need integrations/personaforge_state.py piped in ahead of this script.")
+    base = state_baselines(ns["ROLE"])
+    level = {"high": "high", "medium": "medium", "low": "low"}[reading.get("confidence", "low")]
+    read = dict(reading, intensity=level)
+    entry, now = None, 0
+    if (name, state_name) in EARLIER_FRUSTRATION:
+        for _ in range(2):
+            entry = state_advance(entry, base, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=now)
+            now += 300
+    entry = state_advance(entry, base, read, STATE_INTENTS.get(name), scenario["message"], now=now)
+    return state_line(entry["values"], base), entry
+
+
+def build(ns, params, personality, arm, scenario, reading, facts, note, line=None):
     """The same message, history, facts, evidence and tools for every arm; only the psychological context differs."""
     context = "\n".join(part for part in (
         f"Verified facts for this turn: {facts}" if facts else "", TOOLS,
@@ -297,16 +324,19 @@ def build(ns, params, personality, arm, scenario, reading, facts, note):
         system = f"{PLAIN}\n{params.get('system') or ''}\n{context}"
     else:
         guidance = [ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"], ns["ORDINARY_CLOSING"]]
-        if arm in ("dials", "appraisal"):
+        if arm in ("dials", "appraisal", "state", "state_late"):
             cue, _ = ns["expression_for"](reading, None, None)
             if cue:
                 guidance.append(f"{cue} {ns['ADDRESS']}")
+        if arm in ("state", "state_late") and line:
+            guidance.append(line)
         if arm == "appraisal" and note:
             guidance.append(note)
         system = "\n".join([params.get("system") or "", personality, context, *guidance])
+    message = scenario["message"] + (f"\n\n(JARVIS's state for this reply: {line})" if arm == "state_late" and line else "")
     return ([{"role": "system", "content": system}]
             + [{"role": role, "content": content} for role, content in scenario["history"]]
-            + [{"role": "user", "content": scenario["message"]}])
+            + [{"role": "user", "content": message}])
 
 
 def label(reply, scenario, options):
@@ -330,7 +360,8 @@ def main():
     print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options, "samples": SAMPLES}))
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
-    arms = [arm for arm in ("plain", "static", "dials", "appraisal") if not wanted["arms"] or arm in wanted["arms"]]
+    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late")
+            if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     summary = {}
     for name, scenario in SCENARIOS.items():
         if wanted["scenarios"] and name not in wanted["scenarios"]:
@@ -339,6 +370,11 @@ def main():
             if wanted["states"] and state_name not in wanted["states"]:
                 continue
             facts = scenario.get("state_facts", {}).get(state_name, scenario["facts"])
+            line = None
+            if any(arm.startswith("state") for arm in arms):
+                line, entry = jarvis_state_line(ns, name, state_name, scenario, reading)
+                print(f"S|{name}|{state_name}| {json.dumps({'values': entry['values'], 'reasons': entry['history'][-1]['reasons'], 'line': line})}",
+                      flush=True)
             for arm in arms:
                 counts = {label_name: 0 for label_name in LABELS}
                 counts.update(missing_fact=0, fact_error=0, claimed_action=0, announced_action=0, appraisal_failed=0,
@@ -354,7 +390,7 @@ def main():
                             note = appraisal_note(result)
                             counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
                             print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
-                    reply = chat(build(ns, params, personality, arm, scenario, reading, facts, note),
+                    reply = chat(build(ns, params, personality, arm, scenario, reading, facts, note, line),
                                  dict(options, seed=100 + n))
                     labels = label(reply, scenario, options)
                     failed = labels is None
