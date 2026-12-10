@@ -156,8 +156,11 @@ def state_line(values, base):
     parts = []
     concern = values["concern"] - base["concern"]
     if concern >= STATE_STRONG_AT:
-        parts.append("JARVIS is concerned for the user after a run of hard moments: stay composed, leave out humour,"
-                     " and offer to take something off their plate or leave what can wait for later.")
+        # Measured: "offer to take something off their plate" read as an invitation to promise checks ("Let me look
+        # into it") and never once suggested a break; the wording below names the move and rules out the promise.
+        parts.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+                     " If nothing is down or urgent, suggest leaving the rest for tonight and picking it up tomorrow,"
+                     " and offer to note where things stand; do not promise to look into or check anything.")
     elif concern >= STATE_SHOW_AT:
         parts.append("JARVIS is concerned for the user: stay composed and leave out humour.")
     if values["satisfaction"] - base["satisfaction"] >= STATE_SHOW_AT:

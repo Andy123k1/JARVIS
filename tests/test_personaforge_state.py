@@ -62,10 +62,10 @@ def test_urgent_overrides_inertia():
 
 def test_recurrence_builds_and_strong_line():
     first = state.state_advance(None, BASE, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=0)
-    assert "offer to take something off their plate" not in (state.state_line(first["values"], BASE) or "")
+    assert "picking it up tomorrow" not in (state.state_line(first["values"], BASE) or "")
     second = state.state_advance(first, BASE, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=300)
     assert "user_frustrated_recurring" in second["history"][-1]["reasons"]
-    assert "offer to take something off their plate" in state.state_line(second["values"], BASE)
+    assert "picking it up tomorrow" in state.state_line(second["values"], BASE)
 
 
 def test_correction_takes_precedence():
