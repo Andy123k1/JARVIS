@@ -105,18 +105,60 @@ def shows_outage(*texts):
     return any(state_active_problem(CLEARED.sub("", text or "")) for text in texts if isinstance(text, str))
 
 
-def guard_strategy(result, reading, message, earlier=()):
-    """Code holds the invariants over the appraisal's choice. Returns (strategy, guard reason or None)."""
+def verified_key_fact(key_fact, *sources):
+    """The appraisal's key fact only when it appears in a verified source (the turn's facts or memory evidence).
+
+    Live 0.6.0: with no verified facts in a chat, the appraisal copied the user's earlier message and once JARVIS's
+    own previous reply as the fact "not to leave out", and JARVIS repeated that reply word for word.
+    """
+    fact = " ".join(str(key_fact or "").split())
+    wanted = fact.lower().strip(" .\"'")
+    if not wanted or wanted in ("none", "n/a", "none relevant"):
+        return None
+    if any(wanted in " ".join(str(source).split()).lower() for source in sources if source):
+        return fact
+    return None
+
+
+def guard_strategy(result, reading, message, earlier=(), why=None, reasons=(), key_fact=None):
+    """Code holds the invariants over the appraisal's choice. Returns (strategy, guard reason or None).
+
+    Something down (in a verified fact or the user's recent messages) always means help_now; help_now without
+    anything down falls back to what the trigger and the state say (live 0.6.0, with no verified facts, chose help_now
+    for "It's back now", "sick of fixing this server" and "Make it faster"); a vague request is clarified and a risky
+    plan challenged unless the model says a plain answer will do; banter needs a playful reading.
+    """
     strategy = result.get("strategy")
-    down = shows_outage(result.get("key_fact"), message) or state_active_problem(message, earlier)
+    reading = reading or {}
+    text = str(message or "").strip()
+    # Whichever reason fired the trigger, the message itself says whether it is vague or risky (live 0.6.0: "Make it
+    # faster." fired on the frustrated mood carried from the turn before, not as a vague request).
+    if why != "risky_plan" and RISKY_PLAN.search(text):
+        why = "risky_plan"
+    elif why != "vague_request" and len(text.split()) <= 8 and VAGUE_REQUEST.search(text):
+        why = "vague_request"
+    down = shows_outage(key_fact, message) or state_active_problem(message, earlier)
     if strategy != "help_now" and down:
         return "help_now", "outage"
-    if strategy == "banter" and (reading or {}).get("mood") != "playful":
-        return ("support" if (reading or {}).get("mood") in ("low", "stressed", "frustrated") else "answer"), "not_playful"
+    if strategy == "help_now" and not down:
+        if why == "vague_request":
+            return "clarify", "nothing_down"
+        if why == "risky_plan":
+            return "challenge", "nothing_down"
+        if set(reasons or ()) & {"user_frustrated_recurring", "user_stressed_recurring"}:
+            return "reduce_load", "nothing_down"
+        return ("support" if reading.get("mood") == "low" else "answer"), "nothing_down"
+    # The trigger already knows what kind of moment this is for two of them; the model may only decline (answer).
+    if why == "vague_request" and strategy not in ("clarify", "answer"):
+        return "clarify", "trigger"
+    if why == "risky_plan" and strategy not in ("challenge", "answer"):
+        return "challenge", "trigger"
+    if strategy == "banter" and reading.get("mood") != "playful":
+        return ("support" if reading.get("mood") in ("low", "stressed", "frustrated") else "answer"), "not_playful"
     return strategy, None
 
 
-def appraisal_context(role, values, reasons, reading, evidence, message, history=()):
+def appraisal_context(role, values, reasons, reading, evidence, message, history=(), facts=None):
     """The appraisal call's input: traits, values, JARVIS's state, the reading, evidence, recent turns, the message."""
     traits = role["personality_profile"]["core_traits"]
     reading = reading or {}
@@ -129,6 +171,7 @@ def appraisal_context(role, values, reasons, reading, evidence, message, history
             f"Reading of the user: mood {reading.get('mood')}, intensity {reading.get('intensity')}, wants"
             f" {reading.get('need')}.\n"
             f"Relationship and memory evidence:\n{evidence or '- none relevant'}\n"
+            f"Verified facts for this turn: {facts or 'none (nothing has been checked this turn)'}\n"
             + shown + f"Latest user message: {message}")
 
 

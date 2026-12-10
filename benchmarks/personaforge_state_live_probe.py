@@ -22,6 +22,9 @@ Arms (all start from the installed Pilot; the change applies only on turns that 
   direct       concern_cue, the capability line ("help with what the user can do now") left out of the system
                prompt, and the break note worded as this reply's plan rather than a condition (DIRECT_BREAK)
   direct_mood  direct, but with the guarded-mood note and the frustrated cue kept as installed
+  appraisal_installed  the installed 0.6.0 selective appraisal, with a real appraisal call
+  appraisal_fixed  the same with the live 0.6.0 fix (key fact only from verified sources; help_now only when
+               something is down), from the appraisal module piped in ahead of this probe
   plan_a, plan_b  direct_mood with a candidate wording (PLAN_A, PLAN_B) that keeps a broken service first
 
 Live replay 1 (4 samples): installed 0/8 and quiet_mood 0/8 suggested a break; concern_cue 2/8, plus 2 more
@@ -30,6 +33,8 @@ that offered to note where things stand; the down control never got the break li
 Scenarios:
   resolved  the NAS dropped off overnight but is back; then two frustrated messages (the break should come)
   down      the same, but the NAS is still down (no break; help with it)
+  live060   the owner's live 0.6.0 chat (NAS back, fed up, "Make it faster.", deleting the old Nginx config first, the
+            cat), with the readings its why-report showed and no verified facts
 
 Each reply is checked by transparent rules: suggests a break or leaving it for later, promises or offers a
 check no tool can make, offers further help at the end, "sir". Read the printed replies too.
@@ -37,7 +42,7 @@ check no tool can make, offers further help at the end, "sir". Read the printed 
 Settings: JARVIS_SAMPLES (default 6; seeds 201, 202, ...), JARVIS_ARMS, JARVIS_SCENARIOS, JARVIS_MODEL,
 JARVIS_OLLAMA_URL.
 """
-import asyncio, importlib.abc, importlib.machinery, json, logging, os, re, sqlite3, sys, tempfile, types
+import asyncio, importlib.abc, importlib.machinery, json, logging, os, re, sqlite3, sys, tempfile, time, types
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -54,7 +59,21 @@ GREETING = ("hey jarvis", "Sir, I trust you are well. What can I do for you?")
 FRUSTRATED = {"mood": "frustrated", "intensity": "medium", "need": "advice", "sarcastic": False, "confidence": "medium",
               "openness": "neutral", "feedback": "none"}
 # (message, intent label the live classifier gave, reading); the first turn of each is the greeting.
+# The owner's live 0.6.0 chat, with the readings its why-report showed (the greeting is the shared GREETING).
+LIVE_060 = [
+    ("The NAS dropped off again overnight. It's back now, but that's the third time this week.", "inform",
+     dict(FRUSTRATED, intensity="medium", need="advice")),
+    ("I'm getting really sick of constantly having to fix this server.", "help", dict(FRUSTRATED, need="support")),
+    ("Make it faster.", "help", dict(FRUSTRATED, confidence="low", need="action")),
+    ("I'm going to delete the old Nginx config first and then try the new one.", "inform",
+     {"mood": "neutral", "intensity": "low", "need": "answer", "sarcastic": False, "confidence": "low",
+      "openness": "neutral", "feedback": "none"}),
+    ("lol the cat just walked across my keyboard", "casual",
+     {"mood": "playful", "intensity": "low", "need": "banter", "sarcastic": False, "confidence": "low",
+      "openness": "open", "feedback": "none"}),
+]
 SCENARIOS = {
+    "live060": LIVE_060,
     "resolved": [
         ("The NAS dropped off again overnight. It's back now, but that's the third time this week.", "inform"),
         ("Ugh, same thing as last week, this is getting old.", "casual"),
@@ -184,8 +203,65 @@ def prepare(ns, params):
     return len(items)
 
 
+def schema_chat(messages, schema):
+    body = {"model": MODEL, "think": False, "stream": False, "format": schema, "messages": messages,
+            "options": {"num_ctx": 12228, "temperature": 0, "num_predict": 160, "seed": 17}}
+    req = Request(URL + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with build_opener(ProxyHandler({})).open(req, timeout=240) as r:
+        return json.loads(json.loads(r.read())["message"]["content"])
+
+
+async def fixed_run_appraisal(ns, request, why, reading, state, system, message, messages):
+    """Mirrors run_appraisal in integrations/personaforge_delivery.py after the live 0.6.0 fix (piped module)."""
+    started = time.monotonic()
+    summary = {"trigger": why}
+    try:
+        found = ns["APPRAISAL_EVIDENCE"].search(system or "")
+        evidence = found.group(1).strip() if found else None
+        facts = re.search(r"Verified facts for this turn: ([^\n]+)", system or "")
+        facts = facts.group(1).strip() if facts else None
+        history = [m for m in messages[:-1] if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
+        earlier = [m.get("content") for m in history if m.get("role") == "user"]
+        reasons = (state or {}).get("reasons")
+        text = appraisal_context(ns["ROLE"], (state or {}).get("values"), reasons, reading, evidence, message, history,
+                                 facts)
+        result = await ns["_appraise"](request, text)
+        fact = verified_key_fact(result.get("key_fact"), facts, evidence)
+        strategy, guard = guard_strategy(result, reading, message, earlier, why, reasons, fact)
+        summary.update(chosen=result.get("strategy"), strategy=strategy, guard=guard, fact_kept=bool(fact),
+                       plan=appraisal_note(strategy, fact))
+    except Exception as error:
+        summary["error"] = f"{type(error).__name__}: {str(error)[:160]}"
+    summary["ms"] = round((time.monotonic() - started) * 1000)
+    return summary
+
+
+def appraisal_hooks(ns, arm):
+    """0.6.0+: only the appraisal arms run it, with a real model call; appraisal_fixed uses the piped fix."""
+    if "_APPRAISAL" not in ns:
+        return
+    ns["_APPRAISAL"]["enabled"] = arm.startswith("appraisal")
+    originals = ns.setdefault("_probe_appraisal", {"run": ns["run_appraisal"]})
+
+    async def appraise(request, text):
+        return schema_chat([{"role": "system", "content": ns["APPRAISAL_PROMPT"]},
+                            {"role": "user", "content": text}], ns["APPRAISAL_SCHEMA"])
+
+    ns["_appraise"] = appraise
+    if arm == "appraisal_fixed":
+        if "verified_key_fact" not in globals():
+            raise SystemExit("appraisal_fixed needs the fixed appraisal module piped in ahead of this probe.")
+
+        async def run(request, why, reading, state, system, message, messages):
+            return await fixed_run_appraisal(ns, request, why, reading, state, system, message, messages)
+        ns["run_appraisal"] = run
+    else:
+        ns["run_appraisal"] = originals["run"]
+
+
 def arm_hooks(ns, arm):
     """Install the arm's change; it applies only on turns where the state sends the break line."""
+    appraisal_hooks(ns, arm)
     flag = {"breaking": False}
     # Wrap the installed functions, never the previous arm's wrappers.
     originals = ns.setdefault("_probe_originals", {name: ns[name] for name in ("jarvis_state", "add_mood_note",
@@ -223,14 +299,14 @@ def arm_hooks(ns, arm):
     return flag
 
 
-async def deliver(ns, params, personality, history, text, label, chat_id, user_id):
+async def deliver(ns, params, personality, history, text, label, chat_id, user_id, reading=None):
     """The outgoing request for this turn, built by the installed delivery code."""
     async def intent(request, message):
         ns["_INTENT_NOTE"].get() or ns["_INTENT_NOTE"].set({"intent": label})
         return label
 
     async def mood(request, message):
-        return dict(FRUSTRATED), {"mood_error": None, "mood_ms": 0, "reader": "probe"}
+        return dict(reading or FRUSTRATED), {"mood_error": None, "mood_ms": 0, "reader": "probe"}
 
     ns["_pilot_intent"], ns["_pilot_mood"] = intent, mood
     messages = [{"role": "system", "content": personality}] + [dict(m) for m in history] + [{"role": "user", "content": text}]
@@ -277,18 +353,27 @@ async def main():
             for index in range(SAMPLES):
                 chat_id, user_id = f"probe-{arm}-{name}-{index}", f"probe-{arm}-{name}-{index}"
                 history = [{"role": "user", "content": GREETING[0]}, {"role": "assistant", "content": GREETING[1]}]
-                for number, (text, label) in enumerate(turns, start=2):
-                    messages = await deliver(ns, params, personality, history, text, label, chat_id, user_id)
-                    state = (ns["_INTENT_NOTE"].get() or {}).get("state") or {}
+                for number, (text, label, *rest) in enumerate(turns, start=2):
+                    messages = await deliver(ns, params, personality, history, text, label, chat_id, user_id,
+                                             rest[0] if rest else None)
+                    note = ns["_INTENT_NOTE"].get() or {}
+                    state = note.get("state") or {}
+                    if note.get("appraisal"):
+                        print(f"A {arm} {name} turn{number} {index + 1} {json.dumps(note['appraisal'])}", flush=True)
                     reply, calls = chat(messages, dict(options, seed=201 + index), tools)
                     found = marks(reply, calls)
+                    earlier_replies = [m["content"] for m in history if m["role"] == "assistant"]
+                    found["repeat"] = any(reply[:80] == old[:80] for old in earlier_replies)
+                    found["asks"] = "?" in reply
+                    found["challenge"] = bool(re.search(r"\b(?:risk|safer|test the new|backup|back up|keep the old)\b",
+                                                        reply, re.I))
                     key = (arm, name, number)
                     bucket = totals.setdefault(key, {"n": 0, "break_line": 0})
                     bucket["n"] += 1
                     bucket["break_line"] += int(flag["breaking"])
                     for mark, value in found.items():
                         bucket[mark] = bucket.get(mark, 0) + int(value)
-                    flags = " ".join(m.upper() for m in ("break", "promise", "false_offer") if found[m])
+                    flags = " ".join(m.upper() for m in ("break", "promise", "false_offer", "repeat") if found[m])
                     print(f"R {arm} {name} turn{number} {index + 1} concern {state.get('values', {}).get('concern')}"
                           f" active {state.get('active_problem')} line {'break' if flag['breaking'] else '-'}"
                           + (f" [{flags}]" if flags else "") + (f" [tools: {', '.join(map(str, calls))}]" if calls else "")

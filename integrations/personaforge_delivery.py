@@ -28,7 +28,7 @@ from integrations.personaforge_expression import (
 )
 from integrations.personaforge_appraisal import (
     APPRAISAL_NO_CAPABILITY, APPRAISAL_PROMPT, APPRAISAL_SCHEMA, appraisal_context, appraisal_note, appraisal_trigger,
-    guard_strategy)
+    guard_strategy, verified_key_fact)
 from integrations.personaforge_runtime import PROFILE
 from integrations.personaforge_state import state_active_problem, state_baselines, state_lines, state_turn
 
@@ -233,6 +233,8 @@ def jarvis_state(metadata, reading, intent, text, regenerating, messages=()):
 # Pilot's valves; a timeout or failure leaves the M3 path in place.
 _APPRAISAL = {"enabled": True, "timeout": 2.5}
 APPRAISAL_EVIDENCE = re.compile(r"<honcho_evidence>(.*?)</honcho_evidence>", re.S)
+# Verified facts reach the system message only from sources that state them (M7 events later; the probes now).
+APPRAISAL_FACTS = re.compile(r"Verified facts for this turn: ([^\n]+)")
 
 
 def set_appraisal(enabled, timeout):
@@ -267,15 +269,19 @@ async def run_appraisal(request, why, reading, state, system, message, messages)
     try:
         role = globals().get("ROLE") or json.loads(PROFILE.read_text(encoding="utf-8"))
         found = APPRAISAL_EVIDENCE.search(system or "")
+        evidence = found.group(1).strip() if found else None
+        facts = APPRAISAL_FACTS.search(system or "")
+        facts = facts.group(1).strip() if facts else None
         history = [m for m in messages[:-1] if isinstance(m, dict) and m.get("role") in ("user", "assistant")]
         earlier = [m.get("content") for m in history if m.get("role") == "user"]
-        text = appraisal_context(role, (state or {}).get("values"), (state or {}).get("reasons"), reading,
-                                 found.group(1).strip() if found else None, message, history)
+        reasons = (state or {}).get("reasons")
+        text = appraisal_context(role, (state or {}).get("values"), reasons, reading, evidence, message, history, facts)
         async with asyncio.timeout(_APPRAISAL.get("timeout") or 2.5):
             result = await _appraise(request, text)
-        strategy, guard = guard_strategy(result, reading, message, earlier)
-        summary.update(chosen=result.get("strategy"), strategy=strategy, guard=guard,
-                       plan=appraisal_note(strategy, result.get("key_fact")))
+        fact = verified_key_fact(result.get("key_fact"), facts, evidence)
+        strategy, guard = guard_strategy(result, reading, message, earlier, why, reasons, fact)
+        summary.update(chosen=result.get("strategy"), strategy=strategy, guard=guard, fact_kept=bool(fact),
+                       plan=appraisal_note(strategy, fact))
     except Exception as error:  # Any failure keeps the M3 path.
         summary["error"] = f"{type(error).__name__}: {str(error)[:160]}"
     summary["ms"] = round((time.monotonic() - started) * 1000)

@@ -60,3 +60,19 @@ not fix it; round 4 separates the 0.5.3 voice line from the 0.5.5 examples.
 Fired on 13 of 100: frustrated, stressed or low readings of medium or high intensity (9), corrections (2), a vague
 request (1), plus none of the casual, inform or urgent turns. The set leans emotional, so everyday chats should fire
 less often; the live rate comes from the why-report.
+
+## Live test of 0.6.0 (owner's chat, 2026-12-10)
+
+The risky Nginx plan was challenged and the casual turn was fine, but the next two replies repeated the NAS reply
+word for word. The why-report showed the appraisal choosing help_now on the first three triggered turns ("It's back
+now", "sick of fixing this server", "Make it faster") with a key fact copied from the user's message and from JARVIS's
+own previous reply. The probes had always supplied verified facts; live chats have none, so the model filled the gap.
+"Make it faster" also fired on the frustrated mood carried over, not as a vague request, so the trigger rule did not
+apply.
+
+Pilot 0.6.1 fixes this in code: the key fact is kept only when the turn's verified facts or the memory evidence state
+it; help_now needs something down, otherwise the choice falls back to clarify (vague), challenge (risky), reduce_load
+(recurring trouble), support (low) or a plain answer; a vague or risky message is clarified or challenged whatever fired
+the trigger, unless the model says a plain answer will do; the appraisal is told "Verified facts: none" when nothing was
+checked. Next: replay the owner's chat (scenario `live060`, arms `appraisal_installed` and `appraisal_fixed`) on the
+real model before installing 0.6.1.
