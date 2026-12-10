@@ -19,6 +19,12 @@ Arms (simplest first):
   hybrid    dials plus the state split as the Pilot will use it: curiosity and brevity in the guidance,
             concern and satisfaction after the latest message (state_lines)
   plan_a, plan_b  hybrid with a candidate wording (PLAN_A, PLAN_B) in place of the break line
+  live      the installed Pilot's own delivery code builds the request (apply_pilot_delivery), so every live note,
+            the owner's standing rules (read from Honcho, list only), the voice lines and JARVIS's state are exactly
+            as live; only the intent label (STATE_INTENTS) and the reading are fixed. The verified facts, tools text
+            and evidence sit in the system message where live recall puts them. Fed-up states start from a state
+            that saw two frustrated turns 10 and 5 minutes earlier. The state lives in a temporary file. This is the
+            M3 baseline that M4 (selective appraisal) must beat; hand-built arms missed live notes before.
 
 Each reply is labelled by a separate structured Qwen call for behaviour (steps given, question
 asked, workload reduced or postponed, feelings acknowledged, shared history used, disagreement,
@@ -31,7 +37,8 @@ first pass: read the printed replies too.
 Settings: JARVIS_SAMPLES (default 4, seeds 101, 102, ...; the same seeds in every arm), JARVIS_SCENARIOS, JARVIS_STATES and
 JARVIS_ARMS (comma lists), JARVIS_MODEL, JARVIS_OPTIONS, JARVIS_OLLAMA_URL. Nothing is written.
 """
-import importlib.abc, importlib.machinery, json, os, re, sqlite3, sys, time, types
+import asyncio, importlib.abc, importlib.machinery, json, logging, os, re, sqlite3, sys, tempfile, time, types
+from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 DB = "file:" + os.environ.get("DB", "/app/backend/data/webui.db") + "?mode=ro"
@@ -335,6 +342,92 @@ def jarvis_state_line(ns, name, state_name, scenario, reading):
     return state_lines(entry["values"], base, state_active_problem(scenario["message"])), entry
 
 
+HONCHO = Path(os.environ.get("JARVIS_HONCHO_CONFIG", "/app/backend/data/.jarvis-honcho.json"))
+LIVE_STATE = Path(tempfile.mkdtemp()) / ".jarvis-state-probe.json"
+_LIVE = {}
+
+
+def _system_message(content, messages, append=False):
+    """Open WebUI's helper: extend the leading system message, or insert one."""
+    if messages and messages[0].get("role") == "system":
+        old = messages[0]["content"]
+        messages[0]["content"] = f"{old}\n{content}" if append else f"{content}\n{old}"
+    else:
+        messages.insert(0, {"role": "system", "content": content})
+    return messages
+
+
+def prepare_live(ns, params):
+    """Stub only what the delivery code reads from Open WebUI, and keep the state out of the live file."""
+    if _LIVE:
+        return _LIVE["rules"]
+    if "apply_pilot_delivery" not in ns or "state_turn" not in ns:
+        raise SystemExit("The live arm needs Pilot 0.5.0 or later installed.")
+    saved = types.SimpleNamespace(params=types.SimpleNamespace(model_dump=lambda: {"system": params.get("system")}),
+                                  base_model_id="qwen3:14b")
+
+    class Models:
+        @staticmethod
+        async def get_model_by_id(model_id):
+            return saved
+
+    ns["Models"], ns["add_or_update_system_message"] = Models, _system_message
+    logging.getLogger("jarvis_pilot").disabled = True
+    original_turn = ns["state_turn"]
+    ns["state_turn"] = lambda *args, **kwargs: original_turn(*args, **dict(kwargs, path=LIVE_STATE))
+    try:
+        config = json.loads(HONCHO.read_text())
+        items = ns["fetch_rules"](ns["_call"], config["token"], config.get("review_key") or config["token"])
+    except Exception as error:  # The probe still runs without them, and says so.
+        print("Rules unavailable:", f"{type(error).__name__}: {str(error)[:120]}")
+        items = ()
+    ns["set_rules"](items)
+    _LIVE["rules"] = len(items)
+    return len(items)
+
+
+def build_live(ns, params, personality, name, state_name, scenario, reading, facts, sample):
+    """The request exactly as the installed delivery code builds it for this scenario and state."""
+    user_id = chat_id = f"live-{name}-{state_name}-{sample}"
+    if (name, state_name) in EARLIER_FRUSTRATION:
+        base, now = ns["state_base"](), time.time()
+        entry = None
+        for ago in (600, 300):
+            entry = ns["state_advance"](entry, base, {"mood": "frustrated", "intensity": "medium"}, "help", "",
+                                        now=now - ago)
+        data = ns["load_state"](LIVE_STATE)
+        data[user_id] = entry
+        ns["save_state"](data, LIVE_STATE)
+    label = STATE_INTENTS.get(name, "help")
+
+    async def intent(request, message):
+        return label
+
+    async def mood(request, message):
+        return dict(reading), {"mood_error": None, "mood_ms": 0, "reader": "probe"}
+
+    ns["_pilot_intent"], ns["_pilot_mood"] = intent, mood
+    context = "\n".join(part for part in (
+        f"Verified facts for this turn: {facts}" if facts else "", TOOLS,
+        f"{EVIDENCE_PREFACE}\n<honcho_evidence>\n{scenario['evidence']}\n</honcho_evidence>"
+        if scenario["evidence"] else "") if part)
+    messages = ([{"role": "system", "content": f"{personality}\n\n{context}"}]
+                + [{"role": role, "content": content} for role, content in scenario["history"]]
+                + [{"role": "user", "content": scenario["message"]}])
+    metadata = {"model_id": "jarvis-personaforge-pilot", "chat_id": chat_id, "user_id": user_id,
+                "message_id": os.urandom(8).hex(), "user_message_id": os.urandom(8).hex()}
+    async def run():  # the delivery's log note lives in a context variable inside this run
+        body = await ns["apply_pilot_delivery"]({"messages": messages}, metadata,
+                                                {"id": "jarvis-personaforge-pilot", "owned_by": "ollama"}, object(),
+                                                personality, ns["compact_personality"](ns["ROLE"]))
+        return body, ns["_INTENT_NOTE"].get() or {}
+
+    body, note = asyncio.run(run())
+    out = body["messages"]
+    out[0] = dict(out[0], content=f"{params.get('system') or ''}\n{out[0]['content']}")
+    return out, dict(note.get("state") or {}, intent=note.get("intent"))
+
+
 def build(ns, params, personality, arm, scenario, reading, facts, note, lines=None):
     """The same message, history, facts, evidence and tools for every arm; only the psychological context differs."""
     context = "\n".join(part for part in (
@@ -393,8 +486,11 @@ def main():
     print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options, "samples": SAMPLES}))
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
-    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b")
+    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b",
+                            "live")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
+    if "live" in arms:
+        print("Live arm: rules", prepare_live(ns, params), flush=True)
     summary = {}
     for name, scenario in SCENARIOS.items():
         if wanted["scenarios"] and name not in wanted["scenarios"]:
@@ -423,8 +519,14 @@ def main():
                             note = appraisal_note(result)
                             counts["strategies"][result["strategy"]] = counts["strategies"].get(result["strategy"], 0) + 1
                             print(f"A|{name}|{state_name}|{n}| {json.dumps(result)}", flush=True)
-                    reply = chat(build(ns, params, personality, arm, scenario, reading, facts, note, line),
-                                 dict(options, seed=100 + n))
+                    if arm == "live":
+                        request, live_state = build_live(ns, params, personality, name, state_name, scenario, reading,
+                                                         facts, n)
+                        if n == 1:
+                            print(f"S|{name}|{state_name}|live| {json.dumps(live_state)}", flush=True)
+                    else:
+                        request = build(ns, params, personality, arm, scenario, reading, facts, note, line)
+                    reply = chat(request, dict(options, seed=100 + n))
                     labels = label(reply, scenario, options)
                     failed = labels is None
                     if failed:  # Rules still label the reply; only the model's judgement labels are missing.
