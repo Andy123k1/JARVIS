@@ -46,6 +46,7 @@ def describe(key, turn):
     lines = [f"{stamp}  turn {key[:10]}  path {d.get('path', '?')}"
              f"  intent {d.get('intent')}"
              + (f" ({d['intent_ms']} ms)" if d.get("intent_ms") is not None else "")
+             + (f", treated as help (reader: wants advice or action)" if d.get("intent_override") else "")
              + (f"  intent error: {d['intent_error']}" if d.get("intent_error") else "")]
     if d.get("reasons"):
         lines.append(f"  not compact: {', '.join(d['reasons'])}")

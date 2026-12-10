@@ -231,6 +231,11 @@ async def _deliver(body, metadata, model, request, personality, compact):
             note = {}
             _INTENT_NOTE.set(note)
         note.update(mood_notes, reading=reading)
+        # 0.4.9: a message the intent call files as casual or a statement, but which the reader says wants advice or
+        # an action, gets the ordinary help path (the M2 runs: 10 right, 0 wrong on items 1-100).
+        if reading and reading.get("need") in ("advice", "action") and intent in ("casual", "inform"):
+            note["intent_override"] = intent
+            intent = "help"
         if intent != "urgent" or rule_turn(metadata.get("chat_id"), last["content"]):
             # Runs before the rules are rendered, so an approved change already shapes this reply.
             rule_cue, note["proposal"] = await feedback_cue(
@@ -320,7 +325,7 @@ def _log_delivery(body, metadata, path, reasons, started):
     PILOT_LOG.warning("JARVIS Pilot delivery %s", json.dumps({
         "at": _now(), "chat": short_id(metadata.get("chat_id")), "turn": short_id(metadata.get("message_id")),
         "memory": _MEMORY_NOTE.get(), "path": path, "reasons": reasons, "intent": note.get("intent"), "intent_error": note.get("intent_error"),
-        "intent_ms": note.get("intent_ms"), "regeneration_guidance": "The user asked for a new reply" in system,
+        "intent_ms": note.get("intent_ms"), "intent_override": note.get("intent_override"), "regeneration_guidance": "The user asked for a new reply" in system,
         "honcho_evidence": "<honcho_evidence>" in system,
         "ideas_regeneration": "These ideas were already suggested" in system,
         "late_note": bool(messages) and LATE_NOTE_PREFIX in str(messages[-1].get("content") or ""),
