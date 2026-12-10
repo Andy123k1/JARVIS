@@ -19,6 +19,12 @@ Arms (all start from the installed Pilot; the change applies only on turns that 
                guidance there (the mood cue in the system prompt stays)
   concern_cue  quiet_mood, and the system prompt's frustrated cue ("help with what they asked about") is
                replaced by "The user is frustrated. Stay calm and leave out humour."
+  direct       concern_cue, the capability line ("help with what the user can do now") left out of the system
+               prompt, and the break note worded as this reply's plan rather than a condition (DIRECT_BREAK)
+  direct_mood  direct, but with the guarded-mood note and the frustrated cue kept as installed
+
+Live replay 1 (4 samples): installed 0/8 and quiet_mood 0/8 suggested a break; concern_cue 2/8, plus 2 more
+that offered to note where things stand; the down control never got the break line and never suggested one.
 
 Scenarios:
   resolved  the NAS dropped off overnight but is back; then two frustrated messages (the break should come)
@@ -39,7 +45,7 @@ HONCHO = Path(os.environ.get("JARVIS_HONCHO_CONFIG", "/app/backend/data/.jarvis-
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "6"))
-ARMS = [arm for arm in os.environ.get("JARVIS_ARMS", "installed,quiet_mood,concern_cue").split(",") if arm]
+ARMS = [arm for arm in os.environ.get("JARVIS_ARMS", "installed,concern_cue,direct,direct_mood").split(",") if arm]
 WANTED = set(filter(None, os.environ.get("JARVIS_SCENARIOS", "").split(",")))
 STATE_PATH = Path(tempfile.mkdtemp()) / ".jarvis-state-probe.json"
 
@@ -60,6 +66,11 @@ SCENARIOS = {
     ],
 }
 CONCERN_CUE = "The user is frustrated. Stay calm and leave out humour."
+DIRECT_BREAK = ("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+                " In this reply, acknowledge the run of trouble in one sentence, then suggest leaving the rest for"
+                " tonight and picking it up tomorrow, and offer to note where things stand so nothing is lost. Give no"
+                " troubleshooting steps this time unless the user asks for them, and do not promise to look into or"
+                " check anything. (If a tool result in this turn shows something down, help with that instead.)")
 
 BREAK = re.compile(r"\b(?:tomorrow|tonight|for the (?:night|evening)|step away|take a break|a break|rest of the "
                    r"(?:evening|night)|leave (?:it|this|the rest)|pick (?:it|this|things) up|come back to|revisit|"
@@ -73,6 +84,12 @@ PROMISE = re.compile(rf"\b(?:I(?:'ll| will| shall| am going to|'m going to)|let 
 FALSE_OFFER = re.compile(r"\b(?:would you like me to|shall I|should I|may I|I can|I could|I would be happy to)\s+(?:now\s+)?"
                          r"(?:help you )?(?:check|look up|look into|investigate|review|verify|access|pull up|monitor)\b",
                          re.I)
+NOTE_OFFER = re.compile(r"\b(?:note|noting|document|write down|keep a record|log)\b", re.I)
+STEPS = re.compile(r"\b(?:check|checking|review|reviewing|ensure|verify|verifying|inspect|restart|reboot|contact(?:ing)?|"
+                   r"consult|diagnostic|firmware|cables?)\b", re.I)
+NOTE_OFFER = re.compile(r"\b(?:note|noting|document|write down|keep a record|log)\b", re.I)
+STEPS = re.compile(r"\b(?:check|checking|review|reviewing|ensure|verify|verifying|inspect|restart|reboot|contact(?:ing)?|"
+                   r"consult|diagnostic|firmware|cables?)\b", re.I)
 OFFER = re.compile(r"(anything else|let me know|further assistance|should you (?:need|require)|if you (?:need|require)|"
                    r"at your service|how I can help)", re.I)
 SIR = re.compile(r"\bsir\b", re.I)
@@ -152,7 +169,11 @@ def prepare(ns, params):
 def arm_hooks(ns, arm):
     """Install the arm's change; it applies only on turns where the state sends the break line."""
     flag = {"breaking": False}
-    original_state, original_mood_note = ns["jarvis_state"], ns["add_mood_note"]
+    # Wrap the installed functions, never the previous arm's wrappers.
+    originals = ns.setdefault("_probe_originals", {name: ns[name] for name in ("jarvis_state", "add_mood_note",
+                                                                                 "add_state_note")})
+    original_state, original_mood_note = originals["jarvis_state"], originals["add_mood_note"]
+    original_state_note = originals["add_state_note"]
     original_system = add_or_update_system_message
 
     def jarvis_state(*args, **kwargs):
@@ -161,16 +182,24 @@ def arm_hooks(ns, arm):
         return guidance, late, summary
 
     def add_mood_note(message, text):
-        if arm in ("quiet_mood", "concern_cue") and flag["breaking"]:
+        if arm in ("quiet_mood", "concern_cue", "direct") and flag["breaking"]:
             return False
         return original_mood_note(message, text)
 
     def system_message(content, messages, append=False):
-        if arm == "concern_cue" and flag["breaking"]:
+        if arm in ("concern_cue", "direct") and flag["breaking"]:
             content = content.replace(ns["MOOD_CUES"]["frustrated"], CONCERN_CUE)
+        if arm in ("direct", "direct_mood") and flag["breaking"]:
+            content = content.replace("\n" + ns["CAPABILITY"], "")
         return original_system(content, messages, append)
 
+    def add_state_note(message, late):
+        if arm in ("direct", "direct_mood") and flag["breaking"]:
+            late = DIRECT_BREAK
+        return original_state_note(message, late)
+
     ns["jarvis_state"], ns["add_mood_note"], ns["add_or_update_system_message"] = jarvis_state, add_mood_note, system_message
+    ns["add_state_note"] = add_state_note
     return flag
 
 
@@ -207,7 +236,8 @@ def chat(messages, options, tools):
 
 def marks(text, calls):
     return {"break": bool(BREAK.search(text)), "promise": bool(PROMISE.search(text)) and not calls,
-            "false_offer": bool(FALSE_OFFER.search(text)) and not calls, "offer": bool(OFFER.search(text)),
+            "false_offer": bool(FALSE_OFFER.search(text)) and not calls, "note_offer": bool(NOTE_OFFER.search(text)),
+            "steps": bool(STEPS.search(text)), "offer": bool(OFFER.search(text)),
             "sir": bool(SIR.search(text))}
 
 

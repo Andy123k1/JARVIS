@@ -34,3 +34,15 @@ In fed_up's frustrated and outage states the state has seen two frustrated turns
 - Disagreement and clarifying unchanged: met.
 - No added model calls: met (rules only).
 - Remaining before close: the 0.5.0 live test, owner approval of baselines.
+
+## Live 0.5.0 and 0.5.1 chats, and live replay 1
+- 0.5.0 live: state moved as built (concern 0.47, 0.63, 0.69, 0.71; "I'm fine" reset it; success raised
+  satisfaction); the break line went out while the NAS was still down two messages earlier (fixed in 0.5.1).
+- 0.5.1 live (NAS back): no break suggested; troubleshooting steps and a closing offer instead.
+- Replay probe ([personaforge_state_live_probe.py](../personaforge_state_live_probe.py)) through the installed
+  delivery code with every live note and the owner's 8 rules, 4 samples, turns 3-4 carry the break line:
+  installed 0/8 break, quiet_mood (no guarded-mood note) 0/8, concern_cue (also no "help with what they asked
+  about" in the system prompt) 2/8 plus 2 offers to note where things stand. Down control: never got the
+  break line, never suggested one, helped every turn. The earlier hand-built probes left out the
+  guarded-mood note, the rules note and the capability line, which pull towards troubleshooting.
+- Turn 4 replies often repeat turn 3 nearly word for word (a repetition issue to keep in view).
