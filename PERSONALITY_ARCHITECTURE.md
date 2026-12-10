@@ -244,6 +244,23 @@ Exit criteria (held-out):
 - no confident mistakes on urgent or low messages;
 - the classifier pair under 1 s.
 
+Outcome (closed 2026-12-09, owner decision): shipped as Pilot 0.4.8 and 0.4.9 rather than 0.5.x. The reader uses the
+owner's own labels as private worked examples (`perception_examples` setting, never committed) and adds `intensity`,
+`need` and `sarcastic`. On a fresh held-out batch of 40 it read mood 82% (installed 75%), `need` 72% (85% grouped),
+intensity 88%, with one confident mistake (installed five). The 90% and 85% targets were not met; the owner accepted
+the improvement and asked to keep pushing in later work. Warm reader calls take 1.3–1.7 s live with 100 examples,
+which the owner prefers to cutting examples. The CPU specialists (37–60% mood) were not adopted. Live test: four of
+five readings as intended, the fifth timed out on a cold model. A reading that wants advice or an action now routes
+casual and inform messages to the help path (0.4.9). Details: `benchmarks/results/perception_m2.md`.
+
+Carried forward:
+- empty promises on the help path ("I will investigate and update you shortly" with no tool): M6, measured with a
+  probe first;
+- a configurable reader timeout (about 4 s) so the first message after the model unloads still gets a reading;
+- keeping the reader's prompt cached between live turns (Ollama slots, VRAM permitting), without cutting examples;
+- removing test content stored in Honcho while the memory gate was on during testing;
+- growing the examples from the owner's real chats.
+
 #### M3 — JARVIS state and regulation (Pilot 0.6.x)
 
 - `integrations/personaforge_state.py` keeps the state in PersonaForge's own `DynamicState`, loaded from the profile:
