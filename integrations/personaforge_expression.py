@@ -12,6 +12,8 @@ import time
 from open_webui.models.config import Config
 from open_webui.routers.ollama import get_api_key, get_ollama_url, resolve_api_config, send_request, strip_provider_model_prefix
 
+from integrations.personaforge_perception import _READER, NEEDS, INTENSITIES, reader_schema
+
 
 MOODS = ("neutral", "upbeat", "playful", "curt", "frustrated", "stressed", "low")
 MOOD_RULES = (
@@ -101,6 +103,49 @@ def recent_context(messages, limit=4, width=400):
 
 
 async def _pilot_mood(request, text):
+    """The owner-example reader when its examples are set (0.4.8), otherwise the earlier mood call."""
+    if _READER.get("prompt"):
+        return await _reader_mood(request, text)
+    reading, diagnostics = await _basic_mood(request, text)
+    diagnostics.update(reader="basic", reader_examples=0)
+    return reading, diagnostics
+
+
+async def _reader_mood(request, text):
+    """Return (reading or None, diagnostics) from the measured reader; a failure leaves expression unchanged."""
+    started = time.monotonic()
+    diagnostics = {"mood_error": None, "reader": "examples", "reader_examples": _READER.get("count")}
+    try:
+        async with asyncio.timeout(2.5):
+            url, index = await get_ollama_url(request, "qwen3:14b")
+            configs = await Config.get("ollama.api_configs", {})
+            config = resolve_api_config(configs, index, url)
+            response = await send_request(
+                f"{url}/api/chat", key=get_api_key(index, url, configs), api_config=config, request=request,
+                payload=json.dumps({
+                    "model": strip_provider_model_prefix("qwen3:14b", config.get("prefix_id")),
+                    "think": False, "stream": False, "format": reader_schema(MOODS, FEEDBACK),
+                    "messages": [{"role": "system", "content": _READER["prompt"]}, {"role": "user", "content": text}],
+                    "options": {"num_ctx": 12228, "temperature": 0, "num_predict": 160, "seed": 17},
+                }),
+            )
+            reading = json.loads(response["message"]["content"])
+            if reading.get("feedback") not in FEEDBACK:
+                reading["feedback"] = "none"
+            if (reading.get("mood") not in MOODS or reading.get("openness") not in ("closed", "neutral", "open")
+                    or reading.get("confidence") not in ("low", "medium", "high")
+                    or reading.get("intensity") not in INTENSITIES or reading.get("need") not in NEEDS
+                    or not isinstance(reading.get("sarcastic"), bool)):
+                raise ValueError("reading outside the schema")
+            return reading, diagnostics
+    except Exception as error:  # A failed reading never blocks the reply.
+        diagnostics["mood_error"] = f"{type(error).__name__}: {str(error)[:160]}"
+        return None, diagnostics
+    finally:
+        diagnostics["mood_ms"] = round((time.monotonic() - started) * 1000)
+
+
+async def _basic_mood(request, text):
     """Return (reading or None, diagnostics). Any failure leaves the reply's expression unchanged."""
     started = time.monotonic()
     diagnostics = {"mood_error": None}
@@ -132,9 +177,14 @@ async def _pilot_mood(request, text):
         diagnostics["mood_ms"] = round((time.monotonic() - started) * 1000)
 
 
+def level_of(reading):
+    """How strongly the mood shows: the reader's intensity (0.4.8), else the earlier call's confidence."""
+    return reading.get("intensity") or reading["confidence"]
+
+
 def reading_for_intent(reading, intent):
-    """A casual remark about a mishap often reads as frustration; ignore that reading unless it is confident."""
-    if (reading and intent == "casual" and reading["confidence"] == "low"
+    """A casual remark about a mishap often reads as frustration; ignore that reading unless it shows clearly."""
+    if (reading and intent == "casual" and level_of(reading) == "low"
             and reading["mood"] in ("frustrated", "stressed")):
         return dict(reading, mood="neutral")
     return reading
@@ -142,8 +192,9 @@ def reading_for_intent(reading, intent):
 def expression_for(reading, chat_id, user_id, regenerating=False):
     """Turn a reading into one bounded cue. Returns (cue or None, summary for the log).
 
-    The chat keeps its last clear tone. A neutral, uncertain message or a failed reading inherits that tone
-    softly for up to 30 minutes; an uncertain reading of a different mood replaces it instead of being overridden.
+    How strongly the mood shows (the reader's intensity, or the earlier call's confidence) sets the cue's strength.
+    The chat keeps its last clear tone. A neutral, mild message or a failed reading inherits that tone softly for
+    up to 30 minutes; a mild reading of a different mood replaces it instead of being overridden.
     """
     _prune(_CHAT_STATE, CHAT_TTL)
     _prune(_DAY_STATE, DAY_TTL)
@@ -156,29 +207,36 @@ def expression_for(reading, chat_id, user_id, regenerating=False):
             return None, summary
         mood, confidence, openness, summary["carried"] = clear["mood"], "low", "neutral", "chat"
     else:
-        mood, confidence, openness = reading["mood"], reading["confidence"], reading["openness"]
-        if confidence == "low" and mood == "neutral" and clear:
+        mood, confidence, openness, level = reading["mood"], reading["confidence"], reading["openness"], level_of(reading)
+        if level == "low" and mood == "neutral" and clear:
             mood, summary["carried"] = clear["mood"], "chat"  # An unclear message keeps the chat's last clear tone.
-        elif confidence == "low" and mood == "neutral" and user_id in _DAY_STATE:
+        elif level == "low" and mood == "neutral" and user_id in _DAY_STATE:
             mood, summary["carried"] = "low", "day"  # A hard day read earlier today colours a neutral message.
-    strength = {"high": "strong", "medium": "moderate", "low": "mild"}[confidence]
+    if reading is None:
+        level = confidence
+    strength = {"high": "strong", "medium": "moderate", "low": "mild"}[level]
     parts = []
     if mood in GUARDED_MOODS or (mood in WIT_MOODS and strength != "mild"):
         parts.append(MOOD_CUES[mood] if strength != "mild" else f"Possibly: {MOOD_CUES[mood][0].lower()}{MOOD_CUES[mood][1:]}")
     if openness in OPENNESS_CUES and confidence != "low" and not (openness == "open" and mood in GUARDED_MOODS):
         parts.append(OPENNESS_CUES[openness])
     asked = bool(chat.get("checked_in"))
-    if reading and reading["confidence"] == "low" and reading["mood"] == "low" and not asked and not regenerating:
+    if reading and "need" in reading:
+        # The reader says what the owner wants: a check-in only when he wants support or to be heard.
+        wants_check_in = reading["mood"] == "low" and reading["need"] in ("support", "heard")
+    else:
+        wants_check_in = bool(reading) and reading["confidence"] == "low" and reading["mood"] == "low"
+    if wants_check_in and not asked and not regenerating:
         parts.append(CHECK_IN)
         asked = summary["check_in"] = True
     if chat_id and not regenerating and reading is not None:
-        if reading["confidence"] in ("medium", "high"):
+        if level_of(reading) in ("medium", "high"):
             clear = {"mood": reading["mood"], "at": now}
         elif reading["mood"] != "neutral":
             clear = None  # A different signal, even a weak one, ends the earlier tone.
         _CHAT_STATE.pop(chat_id, None)
         _CHAT_STATE[chat_id] = {"clear": clear, "checked_in": asked, "at": now}  # Most recent last, for pruning.
-    if user_id and reading and reading["mood"] == "low" and reading["confidence"] in ("medium", "high"):
+    if user_id and reading and reading["mood"] == "low" and level_of(reading) in ("medium", "high"):
         _DAY_STATE[user_id] = {"at": now}
     summary.update(mood=mood if parts else "neutral", strength=strength if parts else None)
     return (" ".join(parts) or None), summary

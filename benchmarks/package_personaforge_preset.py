@@ -35,6 +35,7 @@ BUNDLED_IMPORTS = {
     "integrations.personaforge_expression",
     "integrations.personaforge_preferences",
     "integrations.personaforge_feedback",
+    "integrations.personaforge_perception",
 }
 
 
@@ -68,6 +69,7 @@ def build_bundle(checkout):
         ("JARVIS Honcho recall", integrations / "honcho_memory.py", "HonchoMemory = Filter"),
         ("JARVIS regeneration", integrations / "personaforge_webui.py", "Regeneration = Filter"),
         ("JARVIS style rendering", integrations / "personaforge_runtime.py", ""),
+        ("JARVIS perception reader", integrations / "personaforge_perception.py", ""),
         ("JARVIS mood and expression", integrations / "personaforge_expression.py", ""),
         ("JARVIS standing rules", integrations / "personaforge_preferences.py", ""),
         ("JARVIS rule proposals", integrations / "personaforge_feedback.py", ""),
@@ -77,7 +79,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.4.7\n"""',
+        'version: 0.4.8\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -651,6 +653,49 @@ def build_047_update():
     return render_update(config, "personaforge_047_update.js.in")
 
 
+PATCH_048_WRAPPER = """
+_PilotBefore048 = Filter
+
+
+class Filter(_PilotBefore048):
+    class Valves(_PilotBefore048.Valves):
+        # The owner's private perception labels (JSON); never committed. Empty keeps the earlier mood call.
+        perception_examples: str = ""
+        perception_max_examples: int = 100
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.valves = self.Valves()
+
+    async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
+        try:
+            set_reader(self.valves.perception_examples, self.valves.perception_max_examples, recent_context,
+                       FEEDBACK_RULES)
+        except Exception:  # A bad setting leaves the earlier mood call in place.
+            pass
+        return await super().inlet(body, __user__, __metadata__, __model__, __request__)
+"""
+
+
+def build_048_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.4.8\nimport asyncio\nimport json\nimport time",
+        module_source(integrations / "personaforge_perception.py"),
+        *top_level(integrations / "personaforge_expression.py", "_pilot_mood", "_reader_mood", "_basic_mood",
+                   "level_of", "reading_for_intent", "expression_for"),
+        *top_level(integrations / "personaforge_delivery.py", "_log_delivery"),
+        PATCH_048_WRAPPER.strip(),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.4.7", "async def _pilot_mood(", "def expression_for(", "def reading_for_intent(",
+        "def _log_delivery(", "def recent_context(", "FEEDBACK_RULES = ", "MOOD_PROMPT = ", "class Filter("]}
+    return render_update(config, "personaforge_048_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -666,6 +711,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-048", action="store_true",
+                        help="Upgrade an installed 0.4.7 Pilot to 0.4.8: perception reader with the owner's private examples")
     update.add_argument("--update-to-047", action="store_true",
                         help="Upgrade an installed 0.4.6 Pilot to 0.4.7: decision log with memory summary and outcomes")
     update.add_argument("--update-to-046", action="store_true",
@@ -757,6 +804,8 @@ def main():
         output = build_046_update()
     elif args.update_to_047:
         output = build_047_update()
+    elif args.update_to_048:
+        output = build_048_update()
     else:
         bundle = build_bundle(args.checkout.resolve())
         output = build_update(bundle) if args.update_from_012 else json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"

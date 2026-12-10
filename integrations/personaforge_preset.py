@@ -11,6 +11,8 @@ from open_webui.utils.misc import add_or_update_system_message
 from integrations.honcho_memory import Filter as HonchoMemory
 from integrations.personaforge_bridge import _MEMORY_NOTE, format_evidence, memory_summary, reset_earlier_ideas, select_evidence
 from integrations.personaforge_delivery import _pilot_intent, apply_pilot_delivery, compact_personality, log_outcome
+from integrations.personaforge_expression import FEEDBACK_RULES, recent_context
+from integrations.personaforge_perception import set_reader
 from integrations.personaforge_ingest import schedule_ingest
 from integrations.personaforge_feedback import show_proposal
 from integrations.personaforge_preferences import load_pilot_rules
@@ -40,6 +42,9 @@ class Filter:
         # Memory gate: off until the owner has reviewed it live; to be phased out once validated.
         memory_gate: bool = False
         learn_from_assistant_replies: bool = False
+        # The owner's private perception labels (JSON); never committed. Empty keeps the earlier mood call.
+        perception_examples: str = ""
+        perception_max_examples: int = 100
 
     def __init__(self, *, personality=None, compact=None):
         self.valves = self.Valves()
@@ -50,6 +55,11 @@ class Filter:
 
     async def inlet(self, body: dict, __user__: dict, __metadata__: dict, __model__: dict, __request__=None) -> dict:
         body = own_system_prompt(body, __metadata__, __model__)
+        try:
+            set_reader(self.valves.perception_examples, self.valves.perception_max_examples, recent_context,
+                       FEEDBACK_RULES)
+        except Exception:  # A bad setting leaves the earlier mood call in place.
+            pass
         await load_pilot_rules(__user__, __metadata__, __model__)
         body = await self._with_memory(body, __user__, __metadata__, __model__)
         body = await apply_pilot_delivery(body, __metadata__, __model__, __request__, self.personality, self.compact)
