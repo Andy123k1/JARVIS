@@ -81,7 +81,7 @@ def build_bundle(checkout):
     )
     sections = [
         '"""\ntitle: JARVIS PersonaForge Pilot\ndescription: Isolated Honcho and PersonaForge pilot with an optional memory gate.\n'
-        'version: 0.5.2\n"""',
+        'version: 0.5.3\n"""',
         f"# PersonaForge source at {PINNED_REVISION}, Apache-2.0.",
         "\n".join(f"# {line}" for line in (checkout / "LICENSE").read_text(encoding="utf-8").splitlines()),
         "from types import SimpleNamespace",
@@ -822,6 +822,21 @@ def build_052_update():
     return render_update(config, "personaforge_052_update.js.in")
 
 
+def build_053_update():
+    integrations = ROOT / "integrations"
+    patch = "\n\n".join((
+        "# JARVIS Pilot 0.5.3",
+        *top_level(integrations / "personaforge_delivery.py", "VOICE", "_deliver"),
+    ))
+    delivery = ast.parse((integrations / "personaforge_delivery.py").read_text(encoding="utf-8"))
+    system = next(ast.literal_eval(node.value) for node in delivery.body if isinstance(node, ast.Assign)
+                  and any(getattr(target, "id", None) == "PILOT_SYSTEM" for target in node.targets))
+    config = {"patch": "\n\n" + patch + "\n", "system": system, "required": [
+        "# JARVIS Pilot 0.5.2", "_BREAK_OFFERED = ", "def jarvis_state(", "def add_state_note(", "async def _deliver(",
+        "CAPABILITY = ", "class Filter("]}
+    return render_update(config, "personaforge_053_update.js.in")
+
+
 def render_update(config, template_name):
     compile(config["patch"], "jarvis_pilot_update.py", "exec")
     packed = b64encode(gzip.compress(json.dumps(config).encode(), mtime=0)).decode()
@@ -837,6 +852,8 @@ def main():
     update = parser.add_mutually_exclusive_group()
     update.add_argument("--update-from-012", action="store_true", help="Generate the scoped updater to 0.1.3")
     update.add_argument("--update-regeneration", action="store_true", help="Upgrade regeneration on an installed Pilot")
+    update.add_argument("--update-to-053", action="store_true",
+                        help="write the in-place update from the installed 0.5.2 to 0.5.3 (JARVIS's voice on help turns)")
     update.add_argument("--update-to-052", action="store_true",
                         help="write the in-place update from the installed 0.5.1 to 0.5.2 (break line as a plan, once)")
     update.add_argument("--update-to-051", action="store_true",
@@ -948,6 +965,8 @@ def main():
         output = build_049_update()
     elif args.update_to_0410:
         output = build_0410_update()
+    elif args.update_to_053:
+        output = build_053_update()
     elif args.update_to_052:
         output = build_052_update()
     elif args.update_to_051:

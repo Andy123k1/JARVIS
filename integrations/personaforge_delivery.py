@@ -65,6 +65,15 @@ CAPABILITY_NOTE = ("(Capability: you cannot reach the user's devices or services
                    " into, look up, check, investigate, see to or follow up on anything; give the first two or three"
                    " things the user can check or try, briefly, unless one of this turn's tools answers the question.)")
 
+# The owner found help replies flat ("Sir, and then answer"). Voice probe (benchmarks/personaforge_voice_probe.py, 3
+# samples x 6 technical questions): stock help-desk phrases 1.4 per reply installed, 0.6 with this in the guidance and
+# 0.5 as a late note; the owner picked this placement blind in 5 of 6 questions (the late note 1, installed 0).
+VOICE = ("Speak as JARVIS, not a help desk. Lead with the answer in your own words: a precise, characterful"
+         " observation about this particular problem, such as what it most likely points to or what it usually"
+         " means, then the help. Prefer concrete specifics to general categories, and let a little dry wit show"
+         " where it fits. Avoid stock assistant phrases such as \"I understand your frustration\", \"I'm sorry to"
+         " hear\", \"You may want to\", \"It may be worth\", \"Let me know if you need\" and \"further assistance\".")
+
 ORDINARY_CLOSING = (
     "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
     "must decide something before you can continue, such as approving a checkpoint update."
@@ -387,6 +396,8 @@ async def _deliver(body, metadata, model, request, personality, compact):
         add_feedback_note(messages[-1], rule_cue)
     if messages and not rule_cue:
         add_state_note(messages[-1], state_late)
+    if reasons == ["intent=help"] and not breaking:  # measured on help turns; a break turn has its own plan
+        guidance += "\n" + VOICE
     body["messages"] = add_or_update_system_message(guidance, messages)
     return body, "ordinary", reasons
 
