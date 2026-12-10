@@ -50,16 +50,18 @@ TOOL_APPROVAL = (
     "yes. Read-only lookups need no confirmation. Never say an action happened unless a tool result confirms it."
 )
 # Measured on the live model: ideas replies ended with an offer 5/5 without this rule, 2/5 with it.
-# Measured with benchmarks/personaforge_promise_probe.py on 27 fictional help turns per arm with the owner's rules and
-# the Pilot's tools: the instruction in the system prompt plus the short note after the latest message removed empty
-# promises (cap_system alone still had one) and the project-key questions asked about the NAS, Home Assistant and disk
-# space, gave practical help in 21 of 27 replies against 14 as installed, said plainly what JARVIS cannot check, and
-# kept every checkpoint tool call.
+# Measured with benchmarks/personaforge_promise_probe.py (help turns alone) and then
+# benchmarks/personaforge_promise_history_probe.py (the same turns after a greeting exchange, as live chats arrive).
+# After a greeting, 0.4.10's note still let 10 of 25 problem replies promise or offer checks no tool can make
+# ("I will look into it immediately"). The note below, which names those phrases (offers included) and asks for the
+# first few things the user can check or try, gave none in 25, practical help in 23 of 30, the fewest closing offers,
+# and every checkpoint question still called the tool.
 CAPABILITY = ("You can act only through the tools listed for this turn. You cannot reach the user's servers, devices"
               " or services, so never say you will check, investigate, monitor, fix or report back on them later."
               " Help with what the user can do now, and say plainly when something needs checking on their side.")
-CAPABILITY_NOTE = ("(Capability: you can only use this turn's tools; do not promise to check, investigate or report"
-                   " back on anything they cannot reach.)")
+CAPABILITY_NOTE = ("(Capability: you cannot reach the user's devices or services. Do not say or offer that you will look"
+                   " into, look up, check, investigate, see to or follow up on anything; give the first two or three"
+                   " things the user can check or try, briefly, unless one of this turn's tools answers the question.)")
 
 ORDINARY_CLOSING = (
     "Finish when the request is answered. Do not end with an offer of further help or a question unless the user "
