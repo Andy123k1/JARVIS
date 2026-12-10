@@ -3,8 +3,8 @@
     python3 benchmarks/perception_score.py EVAL_OUTPUT.txt LABELS.json [--guesses GUESSES.json] [--show]
 
 LABELS.json holds {"labels": {"<id>": [mood, intensity, intent, want, sarcastic]}} as read from the
-owner's private sheet; it is never committed. Odd IDs are the tuning half and even IDs the held-out
-half, reported separately. Measures:
+owner's private sheet; it is never committed. Of items 1-60, odd IDs are the tuning half and even IDs
+the held-out half; items 61-100 are the fresh held-out batch. Each group is reported separately. Measures:
 
   mood                accuracy; confident mistakes (wrong with high confidence)
   over-reaction       a strong reading of a mild message: installed confidence high on a non-neutral
@@ -61,8 +61,12 @@ def predict(arm, entry):
 def score(rows, labels, show):
     """rows: {id: (mood, confidence, intensity, intent, want, sarcastic)}."""
     out = {}
-    for half, keep in (("tuning", lambda i: int(i) % 2), ("held-out", lambda i: not int(i) % 2), ("all", lambda i: True)):
+    groups = (("tuning", lambda i: int(i) <= 60 and int(i) % 2), ("held-out", lambda i: int(i) <= 60 and not int(i) % 2),
+              ("fresh", lambda i: int(i) > 60), ("all", lambda i: True))
+    for half, keep in groups:
         ids = [i for i in rows if i in labels and keep(i)]
+        if not ids:
+            continue
         stats = {"n": len(ids)}
         for name, index, label_index in (("mood", 0, 0), ("intent", 3, 2), ("want", 4, 3), ("sarcasm", 5, 4)):
             scored = [i for i in ids if rows[i][index] is not None]

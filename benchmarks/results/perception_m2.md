@@ -98,3 +98,25 @@ One bad miss remains: "Thanks JARVIS, that's all for tonight." was read as wanti
 
 Next: grow the examples. For live use all 60 labels can serve as examples, but measuring that needs fresh held-out
 messages.
+
+## CPU specialist trial (73d584e, 2026-12-09)
+
+These are three small Hugging Face models running on CPU in a throwaway container in guest 107, which the owner
+approved. The container removed itself after the run. Each emotion model read the message alone (`_msg`) and with the
+earlier turns (`_ctx`), and its labels were mapped onto JARVIS's moods with fixed tables.
+
+| held-out half | ekman_msg | ekman_ctx | goemo_msg | goemo_ctx | candidate3 |
+|---|---|---|---|---|---|
+| mood | 37% | 37% | 53% | 60% | **77%** |
+| confident mistakes | 4 | 3 | 5 | 6 | **0** |
+| sarcasm hits / false alarms (irony model) | 3 of 4 / 7 | 3 of 4 / 5 | 3 of 4 / 7 | 3 of 4 / 5 | 3 of 4 / **0** |
+| latency per call | ~35 ms | ~25 ms | ~42 ms | ~31 ms | ~850 ms |
+
+The specialists are about 30 times faster but far less accurate:
+- They call most plain messages neutral and read polite or sarcastic praise as admiration or approval: "Brilliant. Just
+  brilliant." after a failed backup reads as admiration.
+- The irony model flags plain messages such as "hey" and "ok", with 10 false alarms across the 60 items.
+- None has "curt", and only GoEmotions has a counterpart for "playful".
+
+Decision: no specialist classifier. Mood stays with the Qwen reader. Clean up with
+`pct exec 107 -- docker rmi python:3.12-slim`.
