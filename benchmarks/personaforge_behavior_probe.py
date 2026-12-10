@@ -16,6 +16,8 @@ Arms (simplest first):
             frustrated and outage states the state has already seen two frustrated turns earlier that
             evening (5 and 10 minutes before), which is what "recurring frustration" means within a sitting
   state_late  state plus the same line repeated after the latest message
+  hybrid    dials plus the state split as the Pilot will use it: curiosity and brevity in the guidance,
+            concern and satisfaction after the latest message (state_lines)
 
 Each reply is labelled by a separate structured Qwen call for behaviour (steps given, question
 asked, workload reduced or postponed, feelings acknowledged, shared history used, disagreement,
@@ -311,10 +313,10 @@ def jarvis_state_line(ns, name, state_name, scenario, reading):
             entry = state_advance(entry, base, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=now)
             now += 300
     entry = state_advance(entry, base, read, STATE_INTENTS.get(name), scenario["message"], now=now)
-    return state_line(entry["values"], base), entry
+    return state_lines(entry["values"], base), entry
 
 
-def build(ns, params, personality, arm, scenario, reading, facts, note, line=None):
+def build(ns, params, personality, arm, scenario, reading, facts, note, lines=None):
     """The same message, history, facts, evidence and tools for every arm; only the psychological context differs."""
     context = "\n".join(part for part in (
         f"Verified facts for this turn: {facts}" if facts else "", TOOLS,
@@ -323,17 +325,27 @@ def build(ns, params, personality, arm, scenario, reading, facts, note, line=Non
     if arm == "plain":
         system = f"{PLAIN}\n{params.get('system') or ''}\n{context}"
     else:
+        early, late = lines or (None, None)
+        line = " ".join(part for part in (early, late) if part) or None
+        if arm == "hybrid":
+            line, late = early, late
+        elif arm != "state_late":
+            late = None
+        else:
+            late = line
         guidance = [ns["PROJECT_CHECKPOINTS"], ns["TOOL_APPROVAL"], ns["ORDINARY_CLOSING"]]
-        if arm in ("dials", "appraisal", "state", "state_late"):
+        if arm in ("dials", "appraisal", "state", "state_late", "hybrid"):
             cue, _ = ns["expression_for"](reading, None, None)
             if cue:
                 guidance.append(f"{cue} {ns['ADDRESS']}")
-        if arm in ("state", "state_late") and line:
+        if arm in ("state", "state_late", "hybrid") and line:
             guidance.append(line)
         if arm == "appraisal" and note:
             guidance.append(note)
         system = "\n".join([params.get("system") or "", personality, context, *guidance])
-    message = scenario["message"] + (f"\n\n(JARVIS's state for this reply: {line})" if arm == "state_late" and line else "")
+    if arm == "plain":
+        late = None
+    message = scenario["message"] + (f"\n\n(JARVIS's state for this reply: {late})" if late else "")
     return ([{"role": "system", "content": system}]
             + [{"role": role, "content": content} for role, content in scenario["history"]]
             + [{"role": "user", "content": message}])
@@ -360,7 +372,7 @@ def main():
     print("Pilot", json.dumps({"patch": version, "model": MODEL, "options": options, "samples": SAMPLES}))
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
-    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late")
+    arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     summary = {}
     for name, scenario in SCENARIOS.items():
@@ -371,9 +383,9 @@ def main():
                 continue
             facts = scenario.get("state_facts", {}).get(state_name, scenario["facts"])
             line = None
-            if any(arm.startswith("state") for arm in arms):
+            if any(arm.startswith("state") or arm == "hybrid" for arm in arms):
                 line, entry = jarvis_state_line(ns, name, state_name, scenario, reading)
-                print(f"S|{name}|{state_name}| {json.dumps({'values': entry['values'], 'reasons': entry['history'][-1]['reasons'], 'line': line})}",
+                print(f"S|{name}|{state_name}| {json.dumps({'values': entry['values'], 'reasons': entry['history'][-1]['reasons'], 'guidance': line[0], 'late': line[1]})}",
                       flush=True)
             for arm in arms:
                 counts = {label_name: 0 for label_name in LABELS}

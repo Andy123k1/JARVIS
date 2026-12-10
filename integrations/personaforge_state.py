@@ -151,26 +151,39 @@ def state_advance(entry, base, reading, intent=None, message="", outcome=None, n
     return {"values": new, "turns": turns, "at": now, "history": history[-STATE_HISTORY:]}
 
 
-def state_line(values, base):
-    """The state's effect on this reply: one compact line, or None when it is near baseline."""
-    parts = []
+def state_lines(values, base):
+    """The state's effect on this reply as (guidance, late): either may be None when the state is near baseline.
+
+    Measured (M3 state probe 2, Qwen3 14B, 4 samples): the concern and satisfaction lines only change behaviour
+    after the latest message (recurring frustration: break suggested 4/4 late versus 0/4 in the system guidance;
+    shared success named 4/4 late versus 3/4), while "Keep this reply brief." placed late produced an announced
+    check ("I will check the current system status") that it never did in the guidance. So concern and
+    satisfaction go late, curiosity and brevity stay in the guidance.
+    """
+    guidance, late = [], []
     concern = values["concern"] - base["concern"]
     if concern >= STATE_STRONG_AT:
-        # Measured: "offer to take something off their plate" read as an invitation to promise checks ("Let me look
-        # into it") and never once suggested a break; the wording below names the move and rules out the promise.
-        parts.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
-                     " If nothing is down or urgent, suggest leaving the rest for tonight and picking it up tomorrow,"
-                     " and offer to note where things stand; do not promise to look into or check anything.")
+        # Measured: "offer to take something off their plate" read as an invitation to promise checks and never
+        # suggested a break; naming the break fixed that, but 2 of 4 then dropped the turn's facts, hence "first".
+        late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+                    " State the facts of this turn first. Then, if nothing is down or urgent, suggest leaving the rest"
+                    " for tonight and picking it up tomorrow, and offer to note where things stand; do not promise to"
+                    " look into or check anything.")
     elif concern >= STATE_SHOW_AT:
-        parts.append("JARVIS is concerned for the user: stay composed and leave out humour.")
+        late.append("JARVIS is concerned for the user: stay composed and leave out humour.")
     if values["satisfaction"] - base["satisfaction"] >= STATE_SHOW_AT:
-        parts.append("JARVIS is quietly pleased with the result: acknowledge the shared effort that led here, naming"
-                     " the earlier work when the evidence shows it.")
+        late.append("JARVIS is quietly pleased with the result: acknowledge the shared effort that led here, naming"
+                    " the earlier work when the evidence shows it.")
     if values["curiosity"] - base["curiosity"] >= STATE_SHOW_AT:
-        parts.append("One relevant question or a slightly deeper look suits this moment.")
+        guidance.append("One relevant question or a slightly deeper look suits this moment.")
     if base["engagement"] - values["engagement"] >= STATE_SHOW_AT:
-        parts.append("Keep this reply brief.")
-    return " ".join(parts) or None
+        guidance.append("Keep this reply brief.")
+    return " ".join(guidance) or None, " ".join(late) or None
+
+
+def state_line(values, base):
+    """Both parts of the state's effect as one line, or None when it is near baseline."""
+    return " ".join(part for part in state_lines(values, base) if part) or None
 
 
 def state_native_fields(values):

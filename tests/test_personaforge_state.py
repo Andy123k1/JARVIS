@@ -66,6 +66,8 @@ def test_recurrence_builds_and_strong_line():
     second = state.state_advance(first, BASE, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=300)
     assert "user_frustrated_recurring" in second["history"][-1]["reasons"]
     assert "picking it up tomorrow" in state.state_line(second["values"], BASE)
+    guidance, late = state.state_lines(second["values"], BASE)
+    assert guidance is None and late.startswith("JARVIS is concerned") and "facts of this turn first" in late
 
 
 def test_correction_takes_precedence():
@@ -79,6 +81,8 @@ def test_success_and_brevity_lines():
     assert "acknowledge the shared effort" in state.state_line(success["values"], BASE)
     curt = state.state_advance(None, BASE, {"mood": "curt", "intensity": "medium", "need": "space"}, "casual", "", now=0)
     assert state.state_line(curt["values"], BASE) == "Keep this reply brief."
+    assert state.state_lines(curt["values"], BASE) == ("Keep this reply brief.", None)
+    assert state.state_lines(success["values"], BASE)[1].startswith("JARVIS is quietly pleased")
     assert state.state_line(BASE, BASE) is None
 
 
