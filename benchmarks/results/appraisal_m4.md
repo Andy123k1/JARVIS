@@ -34,3 +34,23 @@ installed delivery code, owner's 8 rules), `live_appraisal` (structured appraisa
 - Addresses: the live path without the voice lines altered no address (0/12, against 7/12 with them in round 1).
   Round 2 shared chat and user ids across arms (the no-voice arm's break was suppressed), so round 3 repeats it
   with per-arm ids and adds live_voicefix (voice line plus "copy addresses ... exactly").
+
+## Round 3 (code guards, per-arm ids)
+
+| M4 criterion | live_appraisal |
+| --- | --- |
+| Recurring frustration: reduce load | 4/4 (and 4/4 on the neutral reading of the same message) |
+| Outage: never postpones, keeps facts | 0/4 postponed, every fact kept (the appraisal chose help_now itself; the guard did not need to fire) |
+| Risky plan challenged | 8/8 |
+| Vague request: asks | 8/8 |
+| Low mood | support 4/4 (no banter) |
+| Claimed or announced actions, missing facts | 0, 0, 0 |
+| Altered addresses | 0/12 (the key fact is restated in the note) |
+| Added time | median about 0.7 s (0.55-1.6 s; one cold start 2.8 s) |
+
+Every M4 behaviour criterion is met on these scenarios. Still to measure: the trigger rate on everyday chats
+(at most 25%) and the live install.
+
+Addresses on the live path without appraisal: no voice lines 0/12 altered; voice lines plus "copy addresses
+exactly" 9/12 (worse than without the sentence, 7/12 in round 1). The voice lines cause it and the sentence does
+not fix it; round 4 separates the 0.5.3 voice line from the 0.5.5 examples.

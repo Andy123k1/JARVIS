@@ -32,6 +32,7 @@ Arms (simplest first):
             (is anything down? is the plan risky? is the request vague?) moves into the appraisal call.
   live_voicefix live with one sentence added to the voice line: copy addresses, numbers, names and error messages
             exactly as they appear in the facts
+  live_noexamples, live_novoiceline  live without only the 0.5.5 examples, or without only the 0.5.3 voice line
   live_novoice  live without the 0.5.3-0.5.5 voice lines, to see whether they cause the altered addresses
             (round 1: "10.0.0.0.12" in 7 of 12 SoulSync replies on the live path)
   live_monologue  live, plus PersonaForge's own generate_inner_monologue, called unmodified with Qwen as its model;
@@ -630,7 +631,8 @@ def main():
     wanted = {key: set(filter(None, os.environ.get(f"JARVIS_{key.upper()}", "").split(",")))
               for key in ("scenarios", "states", "arms")}
     arms = [arm for arm in ("plain", "static", "dials", "appraisal", "state", "state_late", "hybrid", "plan_a", "plan_b",
-                            "live", "live_appraisal", "live_monologue", "live_novoice", "live_voicefix")
+                            "live", "live_appraisal", "live_monologue", "live_novoice", "live_voicefix",
+                            "live_noexamples", "live_novoiceline")
             if (arm in wanted["arms"] if wanted["arms"] else arm in ("plain", "static", "dials", "appraisal"))]
     if any(arm.startswith("live") for arm in arms):
         print("Live arm: rules", prepare_live(ns, params), flush=True)
@@ -669,9 +671,11 @@ def main():
                             first = dict(request[0])
                             first["content"] = first["content"].replace(ns["VOICE"], ns["VOICE"] + EXACT)
                             request = [first, *request[1:]]
-                        if arm == "live_novoice":
+                        if arm in ("live_novoice", "live_noexamples", "live_novoiceline"):
                             first = dict(request[0])
-                            for line in (ns.get("VOICE"), ns.get("VOICE_EXAMPLES")):
+                            drop = {"live_novoice": ("VOICE", "VOICE_EXAMPLES"), "live_noexamples": ("VOICE_EXAMPLES",),
+                                    "live_novoiceline": ("VOICE",)}[arm]
+                            for line in (ns.get(name) for name in drop):
                                 if line:
                                     first["content"] = first["content"].replace("\n" + line, "")
                             request = [first, *request[1:]]
