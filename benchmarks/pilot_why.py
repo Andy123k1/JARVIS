@@ -84,6 +84,8 @@ def describe(key, turn):
             lines.append(f"  appraisal: triggered by {appraisal.get('trigger')}; chose {appraisal.get('chosen')}"
                          + (f", guarded to {appraisal.get('strategy')} ({appraisal.get('guard')})" if appraisal.get("guard")
                             else "") + f" ({appraisal.get('ms')} ms)")
+            if appraisal.get("plan"):
+                lines.append(f"    plan: {appraisal['plan'][:400]}")
         memory = d.get("memory")
         if memory is None:
             lines.append(f"  memory: not recorded (honcho evidence {'yes' if d.get('honcho_evidence') else 'no'})")
