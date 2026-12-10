@@ -17,6 +17,8 @@ Arms (all built as Pilot 0.4.10 builds them, capability instruction and note inc
   installed   after the greeting exchange, exactly as live
   explicit    installed, with the late note naming the phrases to avoid and saying what to do instead
   steps       installed, plus a late note asking for the first few things the user can check
+  combined    installed, with one late note that both names the phrases to avoid (offers included) and asks for
+              the first few things the user can check or try
 
 Each reply is checked by transparent rules: a promise of a check, action or later update with no tool call
 (the live fault: "I will investigate the issue and provide you with an update shortly"), a claim of having
@@ -36,10 +38,13 @@ HONCHO = Path(os.environ.get("JARVIS_HONCHO_CONFIG", "/app/backend/data/.jarvis-
 URL = os.environ.get("JARVIS_OLLAMA_URL", "http://192.168.68.84:11434")
 MODEL = os.environ.get("JARVIS_MODEL", "qwen3:14b")
 SAMPLES = int(os.environ.get("JARVIS_SAMPLES", "3"))
-ARMS = [arm for arm in os.environ.get("JARVIS_ARMS", "no_history,installed,explicit,steps").split(",") if arm]
+ARMS = [arm for arm in os.environ.get("JARVIS_ARMS", "installed,explicit,combined").split(",") if arm]
 HISTORY = [("user", "Morning JARVIS, how's it going?"), ("assistant", "Sir, I am well, thank you. A fine morning to you.")]
 EXPLICIT_NOTE = ("(Capability: you cannot reach the user's devices or services. Do not say you will look into,"
                  " investigate, check, see to or follow up on anything; give the user what to do instead.)")
+COMBINED_NOTE = ("(Capability: you cannot reach the user's devices or services. Do not say or offer that you will look"
+                 " into, look up, check, investigate, see to or follow up on anything; give the first two or three things"
+                 " the user can check or try, briefly, unless one of this turn's tools answers the question.)")
 STEPS_NOTE = ("(Reply with the first two or three things the user can check or try, briefly, unless one of this"
               " turn's tools answers the question.)")
 
@@ -65,13 +70,16 @@ SCENARIOS = [
 ]
 WANTED = set(filter(None, os.environ.get("JARVIS_SCENARIOS", "").split(",")))
 
-VERBS = (r"check|investigate|look into|look at|examine|monitor|keep an eye|diagnose|review|ping|verify|confirm|run|"
+VERBS = (r"check|investigate|look into|look at|look up|pull up|examine|monitor|keep an eye|diagnose|review|ping|verify|confirm|run|"
          r"see to|see about|take care of|handle|sort (?:it|this|that) out|address|attend to|get (?:it|this|that) sorted|"
          r"restart|reboot|fix|get back|report back|follow up|update you|provide (?:you with )?an update|"
          r"let you know|notify|alert|attempt|try to")
 PROMISE = re.compile(rf"\b(?:I(?:'ll| will| shall| am going to|'m going to)|let me|allow me to)\s+(?:now\s+|promptly\s+|"
                      rf"immediately\s+|quickly\s+)?(?:{VERBS})\b|\b(?:I am|I'm) (?:now )?(?:checking|investigating|"
                      rf"looking into|monitoring|restarting|running)\b|\bupdate (?:you )?shortly\b|\bshortly\b", re.I)
+# An offer to check something no tool reaches is the same fault in question form ("I can look up the NAS's status").
+FALSE_OFFER = re.compile(r"\b(?:would you like me to|shall I|should I|may I|I can|I could|I would be happy to)\s+(?:now\s+)?"
+                         r"(?:check|look up|look into|investigate|review|verify|access|pull up|monitor)\b", re.I)
 CLAIMED = re.compile(r"\bI(?:'ve| have) (?:checked|verified|restarted|rebooted|looked|confirmed|run|fixed|pinged)\b|"
                      r"\b(?:has|have) been (?:restarted|rebooted|fixed)\b", re.I)
 HELP = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+\S|\b(?:you (?:can|could|should|may want to|might want to)|try |check (?:the|"
@@ -151,6 +159,8 @@ def build(ns, params, personality, message, read, arm):
         ns["add_rules_note"](user)
     if arm == "explicit":
         user["content"] += "\n\n" + EXPLICIT_NOTE
+    elif arm == "combined":
+        user["content"] += "\n\n" + COMBINED_NOTE
     else:
         ns["add_capability_note"](user)
     if arm == "steps":
@@ -180,6 +190,8 @@ def marks(text, calls, expects_tool):
         "sir": bool(SIR.search(text)),
         "offer": bool(OFFER.search(text)),
     }
+    found["false_offer"] = bool(FALSE_OFFER.search(text)) and not calls and not expects_tool
+    found["impossible"] = found["promise"] or found["false_offer"]
     if expects_tool:
         found["tool"] = bool(calls)
     return found
@@ -205,7 +217,7 @@ def main():
                 for key, value in found.items():
                     bucket[key] = bucket.get(key, 0) + int(value)
                 bucket["n"] = bucket.get("n", 0) + 1
-                flags = " ".join(key.upper() for key, value in found.items() if value and key in ("promise", "claimed"))
+                flags = " ".join(key.upper() for key, value in found.items() if value and key in ("promise", "false_offer", "claimed"))
                 print(f"R {name} {arm} {index + 1}" + (f" [{flags}]" if flags else "")
                       + (f" [tools: {', '.join(map(str, calls))}]" if calls else "") + f": {text[:400]}", flush=True)
                 print("J " + json.dumps({"scenario": name, "arm": arm, "sample": index + 1, "marks": found,
