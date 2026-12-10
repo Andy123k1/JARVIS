@@ -313,7 +313,7 @@ def jarvis_state_line(ns, name, state_name, scenario, reading):
             entry = state_advance(entry, base, {"mood": "frustrated", "intensity": "medium"}, "help", "", now=now)
             now += 300
     entry = state_advance(entry, base, read, STATE_INTENTS.get(name), scenario["message"], now=now)
-    return state_lines(entry["values"], base), entry
+    return state_lines(entry["values"], base, state_active_problem(scenario["message"])), entry
 
 
 def build(ns, params, personality, arm, scenario, reading, facts, note, lines=None):

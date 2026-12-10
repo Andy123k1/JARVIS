@@ -67,7 +67,13 @@ def test_recurrence_builds_and_strong_line():
     assert "user_frustrated_recurring" in second["history"][-1]["reasons"]
     assert "picking it up tomorrow" in state.state_line(second["values"], BASE)
     guidance, late = state.state_lines(second["values"], BASE)
-    assert guidance is None and late.startswith("JARVIS is concerned") and "facts of this turn first" in late
+    assert guidance is None and late.startswith("JARVIS is concerned") and "facts first" in late
+    down = state.state_lines(second["values"], BASE, active_problem=True)[1]
+    assert "help with it now" in down and "picking it up tomorrow" not in down
+    for message in ("Plex is down again", "the NAS won't start", "SoulSync isn't playing", "it crashed", "outage on the VM", "SoulSync stopped playing anything"):
+        assert state.state_active_problem(message), message
+    for message in ("I'm sick of fixing this server", "slow down a bit", "it works now", "", None):
+        assert not state.state_active_problem(message), message
 
 
 def test_correction_takes_precedence():

@@ -41,6 +41,12 @@ STATE_FILE = Path(os.environ.get("JARVIS_STATE_FILE", "/app/backend/data/.jarvis
 STATE_CORRECTION = re.compile(r"\b(?:i'?m (?:fine|ok|okay|alright|good)|i am (?:fine|ok|okay|alright|good)|stop worrying|"
                         r"no need to worry|don'?t worry about me|i'?m not (?:upset|stressed|worried))\b", re.I)
 _STATE_LEVEL = {"low": 1, "medium": 2, "high": 3}
+# The user's own message says something is broken right now; the break suggestion is then never offered.
+STATE_ACTIVE_PROBLEM = re.compile(r"\b(?:is|are|went|gone|been|keeps? going|still) (?:down|offline)\b|\boutage\b|"
+                                  r"\b(?:not|isn'?t|aren'?t|won'?t|doesn'?t|can'?t|stopped|stops) (?:responding|loading|starting|start|boot"
+                                  r"|booting|reachable|reach|connect|connecting|working|work|load|play|playing)\b|"
+                                  r"\b(?:crash(?:ed|ing)?|failed disk|disk failed|degraded|data loss|corrupt(?:ed)?)\b",
+                                  re.I)
 
 
 def state_baselines(role):
@@ -151,24 +157,32 @@ def state_advance(entry, base, reading, intent=None, message="", outcome=None, n
     return {"values": new, "turns": turns, "at": now, "history": history[-STATE_HISTORY:]}
 
 
-def state_lines(values, base):
+def state_lines(values, base, active_problem=False):
     """The state's effect on this reply as (guidance, late): either may be None when the state is near baseline.
 
     Measured (M3 state probe 2, Qwen3 14B, 4 samples): the concern and satisfaction lines only change behaviour
     after the latest message (recurring frustration: break suggested 4/4 late versus 0/4 in the system guidance;
     shared success named 4/4 late versus 3/4), while "Keep this reply brief." placed late produced an announced
     check ("I will check the current system status") that it never did in the guidance. So concern and
-    satisfaction go late, curiosity and brevity stay in the guidance.
+    satisfaction go late, curiosity and brevity stay in the guidance. `active_problem` (state_active_problem on the
+    user's message) swaps the break suggestion for help now.
     """
     guidance, late = [], []
     concern = values["concern"] - base["concern"]
-    if concern >= STATE_STRONG_AT:
-        # Measured: "offer to take something off their plate" read as an invitation to promise checks and never
-        # suggested a break; naming the break fixed that, but 2 of 4 then dropped the turn's facts, hence "first".
+    if concern >= STATE_STRONG_AT and active_problem:
         late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
-                    " State the facts of this turn first. Then, if nothing is down or urgent, suggest leaving the rest"
-                    " for tonight and picking it up tomorrow, and offer to note where things stand; do not promise to"
-                    " look into or check anything.")
+                    " Something is broken right now: help with it now, one step at a time, and do not suggest stopping"
+                    " for the night.")
+    elif concern >= STATE_STRONG_AT:
+        # Measured: "offer to take something off their plate" read as an invitation to promise checks and never
+        # suggested a break. Naming the break fixed that; "state the facts first. Then, if nothing is down..." also
+        # made 3 of 4 replies suggest a break while the server was down, so the down case now comes first and the
+        # break is offered only when nothing is.
+        late.append("JARVIS is concerned for the user after a run of hard moments: stay composed and leave out humour."
+                    " Give this turn's facts first. If those facts show anything down, failing or broken right now,"
+                    " help with that now and do not suggest stopping. Only when nothing is down or urgent, suggest"
+                    " leaving the rest for tonight and picking it up tomorrow, and offer to note where things stand;"
+                    " do not promise to look into or check anything.")
     elif concern >= STATE_SHOW_AT:
         late.append("JARVIS is concerned for the user: stay composed and leave out humour.")
     if values["satisfaction"] - base["satisfaction"] >= STATE_SHOW_AT:
@@ -181,9 +195,14 @@ def state_lines(values, base):
     return " ".join(guidance) or None, " ".join(late) or None
 
 
-def state_line(values, base):
+def state_line(values, base, active_problem=False):
     """Both parts of the state's effect as one line, or None when it is near baseline."""
-    return " ".join(part for part in state_lines(values, base) if part) or None
+    return " ".join(part for part in state_lines(values, base, active_problem) if part) or None
+
+
+def state_active_problem(message):
+    """True when the user's own message says something is down, failing or broken right now."""
+    return bool(STATE_ACTIVE_PROBLEM.search(message or ""))
 
 
 def state_native_fields(values):
