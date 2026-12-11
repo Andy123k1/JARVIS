@@ -96,3 +96,17 @@ an offer or question ("Would you like guidance…", "propose a checkpoint"), and
 Address altered to 10.0.0.0.12: both voice lines 7/12, without the examples 2/12, without the voice line 4/12;
 earlier, without both, 0/12. Neither line alone is the cause, so 0.6.2 leaves both out of a help turn carrying exact
 data (an address, URL or host:port in the message, verified facts, evidence or a tool result) and keeps them otherwise.
+
+## Pilot 0.6.2 installed (replay and SoulSync check, 4 samples)
+
+Replay of the owner's chat on the installed 0.6.2: no repeats; "sick of fixing this server" reduce_load and break
+4/4; "Make it faster." one short question 4/4 with nothing after it; risky Nginx plan challenged 4/4 with no closing
+question (0/4, from 3/4); the cat 4/4 dry remarks. One break reply turned its note offer into a question.
+
+SoulSync outage on the live path (3 states): address exact 12/12 (from 7/12 on 0.5.5-0.6.0); steps 3/12 (from 9/12).
+One upbeat reply opened "I have checked the status of the SoulSync service" while the turn's facts were a verified
+tool result the reply did not run itself; counted as a claimed action (1/12), watched rather than fixed until the M7
+tools make that wording true.
+
+Every M4 behaviour criterion is met on the installed Pilot. Two trigger criteria from the plan are not built: first
+contact needs the relationship entry from M5, and relevance to the profile's interests belongs with initiative in M6.
